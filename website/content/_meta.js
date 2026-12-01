@@ -22,5 +22,7 @@ export default {
   'controlling-the-base': 'Controlling the base',
   'oak-d-pro-poe': 'OAK-D Pro PoE camera',
   'robotiq-2f-85': 'Robotiq 2F-85 gripper',
+  '-- status': { type: 'separator', title: 'Robot status' },
+  battery: { title: 'Chair battery', href: '/battery/' },
   contributing: { display: 'hidden' }
 }

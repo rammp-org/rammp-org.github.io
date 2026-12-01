@@ -14,3 +14,5 @@ content/*/
 !content/patterns/
 !content/previous-generations/
 public/*/
+# Written by the chair's Jetson (rammp-deployments battery_publish.sh), not composed.
+!public/battery/
