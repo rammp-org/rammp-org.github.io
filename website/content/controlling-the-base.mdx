@@ -52,6 +52,7 @@ the Jetson.
 | --- | --- | --- | --- | --- |
 | `/rammp/mib/status` | `rammp_base_interfaces/MibStatus` | MIB → you | best-effort | every 500 ms, changed or not |
 | `/rammp/drive_command` | `rammp_base_interfaces/DriveCommand` | you → MIB | best-effort | on change |
+| `/rammp/seat_command` | `rammp_base_interfaces/SeatCommand` | you or the joystick → MIB | best-effort | about 1 Hz until the seat arrives |
 | `/base/setpoint/twist` | `rammp_base_interfaces/TwistSetpoint` | you → MIB | best-effort, latest wins | at least every 300 ms while driving |
 | `/rammp/joystick/xy_twist` | `rammp_peripheral_interfaces/XYTwist` | joystick → anyone | best-effort | continuous |
 | `/base/odom` | `nav_msgs/Odometry` | MIB → you | reliable | 20 Hz |
@@ -498,8 +499,48 @@ subscriber that starts late catches up on the next tick.
 | `status_text` | `string` | Optional wording for the state label; empty means the state's name |
 | `error_footer` | `string` | What to do about `error_message` |
 
-`SeatState` has no topic of its own; it arrives inside `MibStatus`. Seat commands
-are the joystick's and are not on a ROS 2 facing topic today.
+`SeatState` has no topic of its own; it arrives inside `MibStatus`. To move the
+seat, see [Moving the seat](#moving-the-seat-seatcommand).
+
+## Moving the seat: `SeatCommand`
+
+Publish `rammp_base_interfaces/SeatCommand` on `/rammp/seat_command`, best-effort,
+to ask the MIB to move the seat on one axis to an absolute target. It takes no
+token: any node may send it, and the joystick sends the same message.
+`SeatCommand` is on the `dev` branch of `rammp-interfaces-ros2` and in no release
+yet.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `axis` | `uint8` | One of `AXIS_FRONT_BACK_TILT` (0), `AXIS_LATERAL_TILT` (1), `AXIS_ELEVATION` (2), `AXIS_TRANSLATION` (3) |
+| `target` | `float32` | Absolute, in the unit and sign of the matching `SeatState` field |
+
+Only `AXIS_ELEVATION` moves the chair today. The MIB solves for a level seat at
+that height, in millimetres, and moves the two main legs and the rear caster
+together. The other three axes are accepted and do nothing.
+
+The MIB refuses a request, and the seat stays where it is, when:
+
+- it is not in `IDLE`, the e-stop is engaged, or a firmware update is running. A
+  node holding the base in `AUTONOMOUS` or `SHARED` sends `DriveCommand` `DISABLE`
+  first;
+- the target is outside the surveyed range, 101.6 to 190.5 mm on the chair today,
+  or a level seat cannot reach it;
+- the legs are already moving. Nothing is queued;
+- a seat leg has no fresh calibrated reading.
+
+There is no reply. `MibStatus.current_seat_state` is the answer: the move is done
+when `elevation` shows the target. The link is best-effort, and the MIB drops what
+arrives in the first few seconds after it matches a new publisher, so repeat the
+request about once a second until the status shows the target or it plainly is not
+moving. A repeat while the legs move is refused and harmless.
+
+```sh
+ros2 topic pub --qos-reliability best_effort --rate 1 /rammp/seat_command \
+  rammp_base_interfaces/msg/SeatCommand "{axis: 2, target: 150.0}"
+```
+
+The e-stop, or the MIB leaving `IDLE`, stops a seat move where it is.
 
 ## Odometry
 
@@ -625,8 +666,8 @@ check when `ros2 topic list` does not show `/rammp/mib/status`:
 
 - **`PoseSetpoint`.** The type exists in `rammp_base_interfaces` (a target pose in
   `odom`), but nothing on the MIB reads it.
-- **Seat control from ROS 2.** Seat commands are the joystick's RTPS type and have
-  no ROS 2 facing topic.
+- **Seat tilt and translation.** `SeatCommand` carries those axes, but the MIB only
+  drives elevation.
 - **Firmware-side documentation.** How the MIB, the joystick and the motor boards
   talk to each other over RTPS is documented in the
   [rammp-rtps](https://github.com/rammp-org/rammp-rtps) and

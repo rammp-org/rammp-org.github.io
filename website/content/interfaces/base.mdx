@@ -8,7 +8,8 @@ import { Callout } from 'nextra/components'
 
 `rammp_base_interfaces`. Observing and commanding the wheelchair base: the MIB's
 status with the seat pose inside it, drive state requests, and velocity and pose
-setpoints. Five messages, no services or actions of its own. The base's
+setpoints. Five messages, and a sixth, `SeatCommand`, not yet in a release; no
+services or actions of its own. The base's
 arbitration uses the [common](/interfaces/common#arbitration) protocol, under the
 `/base` namespace.
 
@@ -31,6 +32,7 @@ How to use them, start to finish, is on
 | --- | --- | --- | --- |
 | `/rammp/mib/status` | `rammp_base_interfaces/MibStatus` | MIB → ROS 2 | best-effort, every 500 ms |
 | `/rammp/drive_command` | `rammp_base_interfaces/DriveCommand` | ROS 2 or joystick → MIB | best-effort, on change |
+| `/rammp/seat_command` | `rammp_base_interfaces/SeatCommand` | ROS 2 or joystick → MIB | best-effort, repeated until the seat arrives |
 | `/base/setpoint/twist` | `rammp_base_interfaces/TwistSetpoint` | ROS 2 → MIB | best-effort, latest wins |
 | `/base/control_status` | [`rammp_common_interfaces/ControlStatus`](/interfaces/common#controlstatus-msg) | MIB → ROS 2 | reliable, on change and every 1 s |
 | `/base/odom` | `nav_msgs/Odometry` | MIB → ROS 2 | reliable, 20 Hz |
@@ -143,7 +145,27 @@ The seat's pose, as the MIB last measured it. Nested in `MibStatus`. Whole units
 | `elevation` | `float32` | mm, seat elevation |
 | `translation` | `float32` | mm, seat translation |
 
-Seat commands are the joystick's own RTPS type and have no ROS 2 facing topic.
+## `SeatCommand` (msg)
+
+Ask the MIB to move the seat on one axis to an absolute target. Any node may send
+it; the joystick and the Jetson both do. Not in v2.0.0: it is on the `dev` branch
+of `rammp-interfaces-ros2`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `axis` | `uint8` | One of `AXIS_*` |
+| `target` | `float32` | Absolute, in the axis' unit |
+
+| `axis` | Unit and meaning |
+| --- | --- |
+| `AXIS_FRONT_BACK_TILT` (0) | deg, positive: front up (tilted back) |
+| `AXIS_LATERAL_TILT` (1) | deg, positive: left side up |
+| `AXIS_ELEVATION` (2) | mm, base URDF root-link origin above the ground |
+| `AXIS_TRANSLATION` (3) | mm, fore/aft carriage travel from the URDF's zero |
+
+Each target is the same quantity as the matching `SeatState` field, so a sender can
+command the pose it reads back. Only `AXIS_ELEVATION` moves the chair today. See
+[Moving the seat](/controlling-the-base#moving-the-seat-seatcommand).
 
 ## `TwistSetpoint` (msg)
 
