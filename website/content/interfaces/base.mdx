@@ -201,6 +201,11 @@ Standard types, so there is no `.msg` here: `nav_msgs/Odometry` on `/base/odom`
 `/tf`, both at 20 Hz, reliable. See
 [Odometry](/controlling-the-base#odometry).
 
+These are the frames of the default firmware build. A chair firmware built with
+`MIB_SEAT_TF` names the planar frame `base_footprint` instead and adds
+`base_footprint` → `base_link` for the chassis's height and tilt: see
+[Chassis height and tilt](/controlling-the-base#chassis-height-and-tilt).
+
 ### E-stop and arbitration
 
 `rammp_common_interfaces`: [`EStop`](/interfaces/common#estop-msg) on `/estop`,
