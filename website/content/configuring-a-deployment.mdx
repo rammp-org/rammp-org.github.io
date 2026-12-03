@@ -101,7 +101,8 @@ flatbot is a mobile test platform. Its setup lives in rammp-deployments, in
 `december_2026/config/robots/flatbot/`:
 
 - `network.yaml` sets the Jetson's two network interfaces: a static address
-  on the link to the arm, and DHCP on the sensor network.
+  on the link to the arm, and a static `192.168.4.200` on the sensor network,
+  above the `.2`–`.101` range the MIB's DHCP server hands out.
 - `oak_d.yaml` sets the network config of each OAK-D PoE camera. Each entry is
   named after the camera's node in the manifest, and the script finds the
   camera by its device ID.
