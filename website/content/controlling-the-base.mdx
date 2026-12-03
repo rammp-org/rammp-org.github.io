@@ -57,6 +57,8 @@ the Jetson.
 | `/base/odom` | `nav_msgs/Odometry` | MIB → you | reliable | 20 Hz |
 | `/tf` | `tf2_msgs/TFMessage`, `odom` → `base_link` | MIB → you | reliable | 20 Hz |
 | `/base/control_status` | `rammp_common_interfaces/ControlStatus` | MIB → you | reliable | on change, and every 1 s |
+| `/base/joint_states` | `sensor_msgs/JointState` | MIB → you | reliable | on each new leg reading, up to 20 Hz |
+| `/base/battery_state` | `sensor_msgs/BatteryState` | MIB → you | reliable | every 500 ms while a reading is fresh |
 | `/estop` | `rammp_common_interfaces/EStop` | MIB and joystick → anyone | best-effort | every 100 ms per publisher |
 
 | Service | Type | Who calls it |
@@ -592,6 +594,60 @@ MIB's clear handshake works, is on the
 [Common interfaces](/interfaces/common#emergency-stop) page and in the
 [arm's description of the e-stop](/kinova-gen3-ros2/interface#the-e-stop).
 
+## Joint states
+
+The chair's MIB publishes the joints of the base's URDF as standard
+`sensor_msgs/JointState` on `/base/joint_states`, reliable, so that a
+`robot_state_publisher` can place the swing arms and rods. The topic is under
+`/base`, not the default `/joint_states`: remap it for whatever consumes it.
+
+Only `position` is filled; `velocity` and `effort` are empty. Every message names
+the same eleven joints in the same order:
+
+| Joint | Unit | Value |
+| --- | --- | --- |
+| `motor_swing_arm_l`, `motor_swing_arm_r` | rad | Measured: the main legs' swing arms |
+| `rear_caster_swing_arm` | rad | Measured: the rear caster's swing arm |
+| `motor_elevator_rod_l`, `motor_elevator_rod_r` | m | Measured: the main legs' actuator rods |
+| `dw_main_plate_l`, `dw_main_plate_r` | m | `0`: the carriages are not measured |
+| `front_caster_swing_arm`, `front_caster_motor_rod` | | `0`: the front caster is not driven |
+| `rear_caster_motor_rod`, `rear_caster_dampener_rod` | | `0`: held fixed in the URDF |
+
+The five measured joints come from the three seat legs' encoders (left main, right
+main, rear caster). The joints place the links relative to the chassis; they do not
+say how high the chassis is above the ground, which is `current_seat_state` in
+[`MibStatus`](#reading-the-bases-state-mibstatus).
+
+A message is sent when a new leg reading arrives: up to 20 Hz while the seat moves,
+a few per second at rest. `header.stamp` is the oldest encoder sample that went into
+it, on the same clock as odometry. Nothing is published, rather than a stale or
+guessed value, while any of the three legs has no fresh calibrated reading, so the
+topic is silent on a base without seat legs.
+
+## Battery
+
+The chair's MIB publishes the pack voltage as standard `sensor_msgs/BatteryState`
+on `/base/battery_state`, reliable, every 500 ms. The voltage is read from the leg
+motor controllers about once a second, and not while a leg is moving, so
+consecutive messages often repeat a reading; `header.stamp` is when it was taken.
+
+| Field | What the MIB fills in |
+| --- | --- |
+| `header.stamp` | When the voltage was read |
+| `voltage` | Pack voltage, V: the lowest of the controllers' fresh readings |
+| `percentage` | Charge, 0 to 1, estimated from the voltage at rest: 46.5 V is 0 and 54.6 V is 1. `NaN` until there is an estimate. |
+| `design_capacity` | `20.0` Ah, from the pack's specification |
+| `power_supply_technology` | `POWER_SUPPLY_TECHNOLOGY_LION` |
+| `present` | `true` |
+| `location` | `"base"` |
+| `current`, `charge`, `capacity`, `temperature` | `NaN`: not measured |
+| `power_supply_status`, `power_supply_health` | `UNKNOWN`: there is no current sensing, so no charging status |
+| `cell_voltage`, `cell_temperature`, `serial_number` | empty |
+
+The percentage follows a generic lithium-ion curve, not one measured on this pack,
+so treat the middle of the range as approximate. The topic goes quiet, rather than
+repeating an old value, when no controller has answered for 90 s.
+
 ## Reaching the MIB from ROS 2
 
 The MIB is `192.168.4.1` on the chair's Ethernet and runs the DHCP server for it.
@@ -613,8 +669,8 @@ check when `ros2 topic list` does not show `/rammp/mib/status`:
   [troubleshooting page](/kinova-gen3-ros2/troubleshooting) for what the mismatch
   looks like.
 - **Match the QoS.** Best-effort on everything to and from the MIB except `/base/odom`,
-  `/tf` and `/base/control_status`, which are reliable, and the three services, which
-  are reliable as all services are.
+  `/tf`, `/base/control_status`, `/base/joint_states` and `/base/battery_state`, which
+  are reliable, and the three services, which are reliable as all services are.
 - **Create your endpoints once.** On the bench, a ROS 2 node that created and
   destroyed subscriptions to the MIB in a loop had every few of them never match. A
   client that makes its publishers and subscriptions at startup, as the examples
