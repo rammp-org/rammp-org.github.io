@@ -544,6 +544,48 @@ stop reporting, so a silent `/base/odom` means the boards are down, not that the
 chair is still. The geometry behind the integration is a wheel diameter of 0.355 m
 on a 0.6096 m track; there is no slip compensation.
 
+### Chassis height and tilt
+
+In the default firmware build `base_link` is planar: it sits on the floor under the
+chair and only moves in x, y and yaw. The chassis's height and tilt, which change
+when the seat legs move, reach ROS 2 only as `MibStatus.current_seat_state`, every
+500 ms. Use `base_link` as described above.
+
+A chair firmware built with `-DMIB_SEAT_TF=ON` puts the chassis's height and tilt on
+`/tf` as well, and to do that it splits the frame in two. The option is off by
+default, and no deployment should assume it is on without checking which firmware
+its MIB runs.
+
+| | Default build | Built with `MIB_SEAT_TF` |
+| --- | --- | --- |
+| Wheel odometry on `/tf` | `odom` → `base_link` | `odom` → `base_footprint` |
+| `child_frame_id` in `/base/odom` | `base_link` | `base_footprint` |
+| Twist frame in `/base/odom` | `base_link` | `base_footprint` |
+| Chassis height and tilt on `/tf` | not published | `base_footprint` → `base_link` |
+| `base_link` is | the point on the floor under the chair | the chassis, lifted and tilted |
+
+With the option on:
+
+- **`base_footprint`** is the planar frame: what `base_link` is in the default
+  build. Anything that wants wheel odometry or a flat base frame (a navigation
+  stack, a localisation filter) uses `base_footprint`, not `base_link`.
+- **`base_footprint` → `base_link`** carries the chassis's pose over the ground,
+  measured from the seat legs' encoders: `translation.z` is the height of the
+  chassis origin in metres, `x` and `y` are 0, and the rotation is pitch and roll
+  with no yaw. It is the same measurement as `current_seat_state`, in REP 103
+  units, so a seat tilted nose up has a negative pitch.
+- **Rate**: one `TransformStamped` per message, sent when a new leg encoder sample
+  arrives: up to 20 Hz while the seat moves, a few per second at rest. The stamp is
+  the oldest encoder sample that went into it.
+- **It stops, rather than repeating**, when any seat leg has no valid reading. A TF
+  listener keeps its last sample, so check the stamp before trusting the height.
+  It does not depend on the drive boards: it keeps coming when `/base/odom` is
+  quiet.
+- **The robot description must match.** Nothing else may publish `base_footprint`
+  → `base_link` (a fixed joint between them in a URDF would), and `base_link` →
+  `arm_mount` must be measured from the chassis origin, not from the floor. Change
+  the firmware and the robot description together.
+
 ## The e-stop
 
 The robot-wide e-stop is the chair's, not yours. The joystick's e-stop button

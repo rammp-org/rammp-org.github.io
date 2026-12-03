@@ -160,6 +160,10 @@ base_link (chair)
   tree, `world` → `odom` → `base_link` → `arm_mount`: it publishes `world` →
   `odom` and `base_link` → `arm_mount`, both identity, and the base (MIB)
   publishes `odom` → `base_link` on `/tf`.
+- **`base_footprint`** exists only on a chair whose MIB firmware was built with
+  `MIB_SEAT_TF`. There the MIB publishes `odom` → `base_footprint` →
+  `base_link`, and `base_link` rises and tilts with the seat legs. See
+  [Chassis height and tilt](/controlling-the-base#chassis-height-and-tilt).
 
 ### Where each transform comes from
 
