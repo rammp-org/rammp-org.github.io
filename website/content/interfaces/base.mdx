@@ -35,6 +35,8 @@ How to use them, start to finish, is on
 | `/base/control_status` | [`rammp_common_interfaces/ControlStatus`](/interfaces/common#controlstatus-msg) | MIB → ROS 2 | reliable, on change and every 1 s |
 | `/base/odom` | `nav_msgs/Odometry` | MIB → ROS 2 | reliable, 20 Hz |
 | `/tf` | `tf2_msgs/TFMessage` (`odom` → `base_link`) | MIB → ROS 2 | reliable, 20 Hz |
+| `/base/joint_states` | `sensor_msgs/JointState` | MIB → ROS 2 | reliable, on each new leg reading, up to 20 Hz |
+| `/base/battery_state` | `sensor_msgs/BatteryState` | MIB → ROS 2 | reliable, every 500 ms |
 | `/rammp/joystick/xy_twist` | [`rammp_peripheral_interfaces/XYTwist`](#the-joystick-xytwist) | joystick → anyone | best-effort, continuous |
 | `/estop` | [`rammp_common_interfaces/EStop`](/interfaces/common#estop-msg) | MIB and joystick → anyone | best-effort, every 100 ms per publisher |
 
@@ -50,8 +52,9 @@ are the [common arbitration protocol](/interfaces/common#arbitration); the token
 they hand out goes on every `TwistSetpoint`, which is the only tokened input the MIB
 has. `DriveCommand` and the joystick carry none.
 
-Every topic the MIB publishes or reads is best-effort, except odometry, `/tf` and
-`/base/control_status`, which are reliable. A reliable subscriber never matches a
+Every topic the MIB publishes or reads is best-effort, except odometry, `/tf`,
+`/base/control_status`, `/base/joint_states` and `/base/battery_state`, which are
+reliable. A reliable subscriber never matches a
 best-effort publisher, so match the QoS or you get silence.
 
 ## `DriveCommand` (msg)
@@ -210,3 +213,11 @@ it; see [The e-stop](/controlling-the-base#the-e-stop)), and the
 `/base`. Engaging the e-stop latches the arbiter too: the grant is dropped,
 `ControlStatus.estopped` is true and acquires are refused until the latch clears,
 to no owner.
+
+### Joint states and battery
+
+Standard types again: `sensor_msgs/JointState` on `/base/joint_states`, the base
+URDF's joints from the seat legs' encoders, and `sensor_msgs/BatteryState` on
+`/base/battery_state`, the pack's voltage and estimated charge. Both reliable. See
+[Joint states](/controlling-the-base#joint-states) and
+[Battery](/controlling-the-base#battery).
