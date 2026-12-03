@@ -489,7 +489,7 @@ subscriber that starts late catches up on the next tick.
 | --- | --- | --- |
 | `system_state` | `uint8` | One of `SYSTEM_STATE_*`. See [The MIB's states](#the-mibs-states). |
 | `active_profile` | `uint8` | One of `PROFILE_*`: what the last granted `DriveCommand.profile` asked for |
-| `current_seat_state` | `SeatState` | Seat tilt (degrees), elevation and translation (millimetres) |
+| `current_seat_state` | `SeatState` | The chassis's pose over the ground, from the seat legs: pitch and roll (degrees), height of the URDF's root link and carriage travel (millimetres). All `NaN` when not measured. See [`SeatState`](/interfaces/base#seatstate-msg). |
 | `error_message` | `string` | Human-readable; `"No error"` when none. In `ESTOP`, the latch's cause. |
 | `epoch_s` | `int64` | The MIB's clock, Unix seconds. `0` until it has synced to the Jetson over NTP. |
 | `speed` | `float32` | Ground speed, m/s, unsigned, from the commanded wheel speeds |

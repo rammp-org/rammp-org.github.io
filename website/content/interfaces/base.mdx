@@ -136,12 +136,26 @@ is 4). Compare each against its own message.
 
 The seat's pose, as the MIB last measured it. Nested in `MibStatus`. Whole units.
 
+The seat rides on the chassis, so this is the chassis's pose over the ground,
+measured from the seat legs' encoders. "The chassis" is the base URDF's root link
+(x forward, y left, z up); "the ground" is the flat plane under the main wheels
+and the rear caster. The arm is mounted on the chassis, so this places it as well.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `front_back_tilt` | `float32` | deg, front-to-back seat tilt |
-| `lateral_tilt` | `float32` | deg, side-to-side seat tilt |
-| `elevation` | `float32` | mm, seat elevation |
-| `translation` | `float32` | mm, seat translation |
+| `front_back_tilt` | `float32` | deg, the chassis's pitch over the ground. Positive: front up (tilted back). |
+| `lateral_tilt` | `float32` | deg, the chassis's roll over the ground. Positive: left side up. |
+| `elevation` | `float32` | mm, height of the base URDF's root-link origin above the ground. Not the seat cushion's height. |
+| `translation` | `float32` | mm, fore/aft carriage travel from the URDF's zero, both sides. `0` today: the carriages are not measured. |
+
+Two things to check before using the values:
+
+- **All four fields are `NaN` when there is no measurement**: a seat leg is not
+  calibrated, or its reading is stale. Test with `isnan` before using them; `0` is
+  a real reading.
+- **`front_back_tilt` has the opposite sign to a REP 103 pitch.** Front up is
+  positive here and negative as a rotation about +y. `lateral_tilt` matches REP 103
+  roll.
 
 Seat commands are the joystick's own RTPS type and have no ROS 2 facing topic.
 
