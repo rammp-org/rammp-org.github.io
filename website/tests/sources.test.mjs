@@ -68,3 +68,36 @@ test('assertSlugsAreMounted names every slug missing from _meta.js', () => {
   assert.throws(() => assertSlugsAreMounted(sources, ['index', 'sheppy']), /dojo/)
   assert.doesNotThrow(() => assertSlugsAreMounted(sources, ['index', 'sheppy', 'dojo']))
 })
+
+test('path defaults to docs, and an explicit folder or page is kept', () => {
+  const [docs, folder, page] = normalizeSources([
+    { repo: 'rammp-org/sheppy', slug: 'sheppy', title: 'sheppy' },
+    { repo: 'rammp-org/ramms-sim', slug: 'ramms', title: 'RAMMS', path: 'doc' },
+    { repo: 'rammp-org/ramms-core', slug: 'ramms-core', title: 'Core', path: 'README.md' }
+  ])
+  assert.equal(docs.path, 'docs')
+  assert.equal(folder.path, 'doc')
+  assert.equal(page.path, 'README.md')
+  assert.doesNotThrow(() => normalizeSources([
+    { repo: 'rammp-org/x', slug: 'x', title: 'X', path: 'Plugins/Thing/Docs' }
+  ]))
+})
+
+test('rejects a path that is not inside the repo', () => {
+  for (const bad of ['../docs', '/docs', 'docs/../..', './docs', 'docs/', 'a\b', '', 'doc s', 7]) {
+    assert.throws(
+      () => normalizeSources([{ repo: 'rammp-org/x', slug: 'x', title: 'X', path: bad }]),
+      /must be a path inside the repo/,
+      `path ${JSON.stringify(bad)}`
+    )
+  }
+})
+
+test('records whether exclude was given', () => {
+  const [given, defaulted] = normalizeSources([
+    { repo: 'rammp-org/a', slug: 'a', title: 'A', exclude: [] },
+    { repo: 'rammp-org/b', slug: 'b', title: 'B' }
+  ])
+  assert.equal(given.excludeIsDefault, false)
+  assert.equal(defaulted.excludeIsDefault, true)
+})

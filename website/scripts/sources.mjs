@@ -2,7 +2,17 @@ import { readFile } from 'node:fs/promises'
 import { parse } from 'yaml'
 
 const DEFAULT_EXCLUDE = ['superpowers', 'AGENTS.md', 'CLAUDE.md']
+const DEFAULT_PATH = 'docs'
 const REPO_PATTERN = /^[\w.-]+\/[\w.-]+$/
+// A path inside the source repo: segments of word characters, dots and
+// dashes, joined by "/". No leading "/", no "." or ".." segments.
+const PATH_PATTERN = /^[\w.-]+(\/[\w.-]+)*$/
+
+function validMountPath(mountPath) {
+  return typeof mountPath === 'string' &&
+    PATH_PATTERN.test(mountPath) &&
+    !mountPath.split('/').some(part => part === '.' || part === '..')
+}
 
 export function normalizeSources(raw) {
   if (!Array.isArray(raw)) {
@@ -25,13 +35,24 @@ export function normalizeSources(raw) {
       throw new Error(`sources.yml entry ${index}: duplicate slug "${entry.slug}"`)
     }
     seen.add(entry.slug)
+    const mountPath = entry.path ?? DEFAULT_PATH
+    if (!validMountPath(mountPath)) {
+      throw new Error(
+        `sources.yml entry ${index}: path "${mountPath}" must be a path inside the repo, ` +
+        'such as "doc" or "README.md"'
+      )
+    }
     return {
       repo: entry.repo,
       slug: entry.slug,
       title: entry.title,
       ref: entry.ref ?? 'main',
+      // The folder whose pages are published (the default, docs), or a single
+      // page, published as the section's index.
+      path: mountPath,
       assets: entry.assets ?? [],
-      exclude: entry.exclude ?? DEFAULT_EXCLUDE
+      exclude: entry.exclude ?? DEFAULT_EXCLUDE,
+      excludeIsDefault: entry.exclude === undefined
     }
   })
 }

@@ -29,3 +29,15 @@ test('builds the edit URL from repo, ref and path', () => {
   assert.equal(editUrlFor(source, 'guides/sheppyd.mdx'),
     'https://github.com/rammp-org/sheppy/edit/main/docs/guides/sheppyd.mdx')
 })
+
+test('builds the edit URL under the mounted folder a source names', () => {
+  const source = { repo: 'rammp-org/ramms-sim', ref: 'main', path: 'doc' }
+  assert.equal(editUrlFor(source, 'getting_started.md'),
+    'https://github.com/rammp-org/ramms-sim/edit/main/doc/getting_started.md')
+})
+
+test('a single-page mount edits the page itself', () => {
+  const source = { repo: 'rammp-org/ramms-core', ref: 'main', path: 'README.md' }
+  assert.equal(editUrlFor(source, 'index.md', { isFile: true }),
+    'https://github.com/rammp-org/ramms-core/edit/main/README.md')
+})

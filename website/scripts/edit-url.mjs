@@ -14,17 +14,20 @@ export function injectEditUrl(text, editUrl) {
   return `---\n${line}\n---\n\n${text}`
 }
 
-export function editUrlFor(source, relPath) {
+// relPath is the page's path inside the mounted folder (source.path, docs by
+// default). A source that mounts a single page (isFile) edits that page.
+export function editUrlFor(source, relPath, { isFile = false } = {}) {
   const posixPath = relPath.split(path.sep).join('/')
-  return `https://github.com/${source.repo}/edit/${source.ref}/docs/${posixPath}`
+  const repoPath = isFile ? source.path : `${source.path ?? 'docs'}/${posixPath}`
+  return `https://github.com/${source.repo}/edit/${source.ref}/${repoPath}`
 }
 
-export async function injectEditUrls(dir, source) {
+export async function injectEditUrls(dir, source, mount = {}) {
   for (const entry of await readdir(dir, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile() || !PAGE_EXTENSIONS.has(path.extname(entry.name))) continue
     const file = path.join(entry.parentPath, entry.name)
     const relPath = path.relative(dir, file)
     const text = await readFile(file, 'utf8')
-    await writeFile(file, injectEditUrl(text, editUrlFor(source, relPath)))
+    await writeFile(file, injectEditUrl(text, editUrlFor(source, relPath, mount)))
   }
 }
