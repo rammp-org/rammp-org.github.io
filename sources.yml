@@ -40,3 +40,8 @@
   path: doc
   # doc/ has none of the default exclusions (superpowers, AGENTS.md, CLAUDE.md).
   exclude: []
+- repo: rammp-org/ramms-tools
+  slug: ramms-tools
+  title: RAMMS tools (Python)
+  # docs/ has none of the default exclusions (superpowers, AGENTS.md, CLAUDE.md).
+  exclude: []
