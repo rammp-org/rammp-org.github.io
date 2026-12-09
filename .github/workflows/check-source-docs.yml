@@ -7,9 +7,7 @@
 #
 # Call it from a repo listed in sources.yml:
 #
-#   on:
-#     pull_request:
-#       paths: ['doc/**', '.github/workflows/docs-check.yml']
+#   on: pull_request   # every PR: moving a file the docs link to breaks them too
 #   jobs:
 #     docs:
 #       uses: rammp-org/rammp-org.github.io/.github/workflows/check-source-docs.yml@main

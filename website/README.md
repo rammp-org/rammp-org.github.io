@@ -51,9 +51,7 @@ next build. Each source repo catches it in its own PRs instead, by calling
 ```yaml
 # .github/workflows/docs-check.yml in the source repo
 name: docs check
-on:
-  pull_request:
-    paths: ['doc/**', '.github/workflows/docs-check.yml']
+on: pull_request   # every PR: moving a file the docs link to breaks them too
 jobs:
   docs:
     uses: rammp-org/rammp-org.github.io/.github/workflows/check-source-docs.yml@main
