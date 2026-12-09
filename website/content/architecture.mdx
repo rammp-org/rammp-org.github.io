@@ -230,6 +230,103 @@ To write one, start from the repo's
 and the orchestrator's
 [ENGINE_DEVELOPER_GUIDE.md](https://github.com/rammp-org/rammp-orchestrator/blob/dev/rammp_orchestrator/docs/ENGINE_DEVELOPER_GUIDE.md).
 
+### Task-specific guidance on the touchscreen
+
+Once an action is running, the engine holds the UI's control token and can talk
+to the user directly through the UI bridge; the orchestrator is not involved
+until the action ends. It has four channels, and a library for each.
+
+```mermaid
+flowchart LR
+  subgraph Engine["capability engine"]
+    RunUI["capability_ui.RunUI<br/>panels, Stop, questions"]
+    Tools["ramms_ui_tools<br/>draws the overlay frame"]
+    Stick["joystick reader<br/>GuideModel"]
+  end
+  RunUI -->|"RequestUserInput<br/>panel JSON + objects"| B["ui_bridge"]
+  Tools -->|"/engine_overlay/image_raw<br/>EngineOverlayImage"| B
+  B -->|"button_press, object_tapped,<br/>image_tapped"| RunUI
+  B <--> UI["RammpUI<br/>panel, camera overlay,<br/>3D view"]
+  J["HMI joystick"] -->|"/rammp/joystick/xy_twist<br/>(base in SHARED)"| Stick
+```
+
+**1. The panel.** A title, a message, buttons, an optional progress bar and a
+style (normal, warning, error), sent as JSON on the bridge's
+`request_user_input` action. A button press comes back with its `button_id`.
+Engines don't build this JSON by hand: `RunUI` in the repo's
+`shared/capability_ui` puts a Stop button on every panel, and gives an engine
+`ask` (a question with buttons), `retry`, `notice`, `done`, `error` and
+`motion` (a panel shown while the arm moves, with Stop wired to the engine's
+cancel). Examples: `place_container`'s "Place here", `fridge`'s "Move your
+wheelchair, then press Continue".
+
+**2. Tappable objects and POIs.** With a panel, an engine can send `objects`:
+each a box on the scene camera's image or on its own overlay image, with an
+optional 3D pose and size. RammpUI draws them on every surface: boxes on the
+camera image, 3D boxes and labels in the 3D view, and POIs (point-of-interest
+markers) for objects with no 3D pose or off screen, at the edge of the view.
+The selected one is amber everywhere. A tap on one comes back as
+`object_tapped`; a tap on the image away from every object comes back as
+`image_tapped` with its pixel, which is how `place_container` lets the user tap
+the spot on the table. Objects and their format:
+[USER_INPUT_JSON_SCHEMA.md](https://github.com/rammp-org/rammp-UI-bridge/blob/main/docs/USER_INPUT_JSON_SCHEMA.md).
+
+**3. The engine overlay.** An engine can stream its own image to the
+touchscreen's camera overlay: `ctx.publish_overlay_image(frame)` publishes
+`EngineOverlayImage` (the image plus the run's token) on
+`/engine_overlay/image_raw`, and `ctx.set_overlay_visible(True)` opens the
+overlay on screen. The orchestrator hides it when the action ends. The image
+doesn't have to be the raw camera. The engine can draw its own UI into it:
+a title band, the camera image with boxes and labels, an info band, guides,
+progress. A tap on the overlay comes back in the pixels of the frame the engine
+drew.
+
+The tooling for that is `ramms_ui_tools`, in
+[ramms-demo-ui-tools](https://github.com/rammp-org/ramms-demo-ui-tools):
+numpy, OpenCV and PIL, no ROS. `Overlay` describes a frame, `render()` draws it,
+and `Feed` redraws it on its own thread (about 24 frames a second) and maps a
+tap back to camera pixels. It comes with building-block examples (tap to pick a
+SAM3 mask, tap two corners, loading bars, labelled 3D boxes that stay on
+objects as the camera moves, joystick guides) and whole-task examples
+(microwave peering, feeding, drinking, choosing a spot on a table, parking the
+chair for a task). Its [style guide](https://github.com/rammp-org/ramms-demo-ui-tools/blob/main/docs/STYLE_GUIDE.md)
+keeps every team's frames looking like one UI: yellow marks only the selected
+item or a hold in progress, text is at least 28 px in a 720 px frame, and
+colours come from named roles, not raw values.
+
+In use now: `fridge_hook`'s line-up guide draws the wrist camera with the
+fridge's target outline, a top view of the chair against the spot, and the next
+move ("turn right", "forward") while the user drives into place, then offers
+**Open the door**. The same guide for the microwave and for the table
+(`grab_container`, `place_container`) is in open pull requests
+([#173](https://github.com/rammp-org/rammp-kitchen-capability-engines/pull/173),
+[#175](https://github.com/rammp-org/rammp-kitchen-capability-engines/pull/175)).
+
+**4. The joystick.** An engine can use the chair's joystick as an input, in
+two ways:
+
+- **The user drives, the engine guides.** The base stays in the user's hands
+  and the engine reads where the chair is from odometry. The line-up guides
+  above work this way: the arm holds still, the user drives, and the overlay
+  says when the chair is in place.
+- **The engine takes the stick.** The engine asks the MIB for SHARED mode
+  (`self.base.request_mode("shared")`, with `"base"` in its
+  `required_resources`). The stick then stops driving the chair, and the engine
+  reads it on `/rammp/joystick/xy_twist` as a selector or a pointer: flick
+  to step through items, hold a direction to exit. `ramms_ui_tools`'
+  `GuideModel` turns the stick and the base's state into events and draws the
+  guide that says who has the stick and what each direction does.
+
+Two rules from that guide apply to every engine that takes the stick. The user
+can always exit with the stick alone (a 1.5 s hold), because they may not be
+able to reach the screen. And driving is handed back only once the stick has
+been centred for 0.5 s, because the MIB doesn't check the stick when driving
+is re-enabled, so a stick still held over would drive the chair at once. No
+merged engine takes the chair's stick yet: `fridge_peering_mode` steers the
+wrist camera from a gamepad on `/joy`, and its shelf view, which takes the
+chair's stick in SHARED to pick an item, is an open pull request
+([#153](https://github.com/rammp-org/rammp-kitchen-capability-engines/pull/153)).
+
 ## Perception, planning, actuation
 
 Inside an engine's run, the pipeline is the same for every task: find the
@@ -393,6 +490,10 @@ contact before or during a move.
   arm, what it holds, and the chair and scene boxes. They don't step the
   physics. Engines use it to check that a candidate grasp or approach pose is
   reachable and clear before asking cuRobo for the path.
+- **Contact tasks** (pressing a button, hooking a door, closing on a brim) are
+  checked for kinematic feasibility before they run: can the arm reach the
+  contact poses, clear of the chair? That check is done in cuRobo or PyBullet,
+  depending on the task. cuRobo always avoids the wheelchair body.
 - **The arm driver** uses rigid-body dynamics (Pinocchio: gravity, Jacobians,
   the mass matrix) to control the arm, and a momentum observer that estimates
   the external torque on each joint of the real arm. That detects a collision
@@ -479,6 +580,8 @@ The modes, the state machine and the e-stop latch are in
 | Base commands | `/rammp/drive_command`, `/base/setpoint/twist` | engines | MIB | 10–20 Hz |
 | E-stop | `/estop` | MIB, joystick | arm | 10 Hz |
 | User input | `/ui_bridge_node/request_user_input` (action) | orchestrator, engines | ui_bridge | per prompt |
+| Engine overlay | `/engine_overlay/image_raw` (`EngineOverlayImage`) | the running engine | ui_bridge | up to ~24 Hz |
+| Joystick | `/rammp/joystick/xy_twist` | HMI joystick | MIB; an engine with the base in SHARED | continuous |
 | Task dispatch | `/<engine>/activate`, `/<engine>/execute_action` | orchestrator | engines | per tap / action |
 | Task progress | `/rammp_orchestrator/progress` | orchestrator | monitoring | per update |
 
@@ -563,6 +666,7 @@ free of other work. Host setup: [Developer setup](/setup).
 | Area | Working in the prototype | Planned or partial |
 | --- | --- | --- |
 | Intent | Tap an object, pick an action, engine prompts with Stop/Retry/Continue | Voice input; readable button labels (they show the raw action id) |
+| Task guidance | Engine panels, tappable objects and image taps, the engine overlay; `fridge_hook`'s line-up guide drawn with `ramms_ui_tools` | The microwave and table line-up guides (open PRs #173, #175); an engine taking the chair's stick in SHARED (fridge shelf view, #153) |
 | Orchestration | Engine registration, one run at a time, tokens, timeouts, cleanup | Engine liveness (a crashed engine stays registered); engines delegating to each other (`request_intent`) in real tasks |
 | Perception | RF-DETR + odom3d stable 3D objects, SAM3 on demand | Who starts and stops SAM3 tracking for the UI |
 | Mapping | nvblox map from the scene camera and base odometry, drawn on the touchscreen | Engines and the planner using the map; selecting it in the demo profiles |
