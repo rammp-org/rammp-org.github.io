@@ -30,8 +30,5 @@
   # The simulator keeps its guides in doc/, not docs/. Its links that leave
   # doc/ (the README, scripts) become GitHub links.
   path: doc
-  # TEMPORARY: rammp-org/ramms-sim#171 adds doc/_meta.js and doc/index.md.
-  # Until it merges, build against its branch; then remove this line (main).
-  ref: docs/org-site
   # doc/ has none of the default exclusions (superpowers, AGENTS.md, CLAUDE.md).
   exclude: []
