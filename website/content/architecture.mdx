@@ -376,6 +376,42 @@ joint trajectory. It never moves the arm.
   that need to inspect a path first call the planner directly and then hand the
   trajectory to `execute_joint_trajectory`.
 
+#### How a plan is checked, and where physics comes in
+
+On the robot, planning is geometric. No step runs a physics simulation of
+contact before or during a move.
+
+- **cuRobo** models the arm as a set of spheres and the world as boxes. Its
+  optimiser (trajectory optimisation on the GPU) pushes the path away from
+  collisions: a pose costs more the closer a sphere comes to a box, starting
+  3 cm out (`collision_activation_distance`), and the boxes carry 2 cm of
+  padding. A goal it can't reach without collision is refused. The planner then
+  checks its own output before returning it (finite values, joint position and
+  velocity limits, no jumps between points).
+- **The engines' PyBullet model** is used kinematically: they set the arm's
+  joints and query it for inverse kinematics and for the clearance between the
+  arm, what it holds, and the chair and scene boxes. They don't step the
+  physics. Engines use it to check that a candidate grasp or approach pose is
+  reachable and clear before asking cuRobo for the path.
+- **The arm driver** uses rigid-body dynamics (Pinocchio: gravity, Jacobians,
+  the mass matrix) to control the arm, and a momentum observer that estimates
+  the external torque on each joint of the real arm. That detects a collision
+  as it happens (about 25 ms behind); it doesn't predict one.
+
+Rigid-body contact simulation is used offline, to check the planner, not while
+planning:
+
+- **`mebot_sim`** in RAMMP-CuRobo (`make sim`) flies the planner's plans on a
+  MuJoCo model of the Gen3 and 2F-85, beside the exact MEBot chair from its
+  URDF and a seated body at 5th to 95th percentile sizes in three postures. A
+  plan fails if the arm or gripper touches the chair, the body or the floor
+  with more than 1 N. It is how the chair and person boxes were shown to
+  cover what they model: in its 2026-10-03 run on the Jetson, 45 cases passed
+  every gate, and the chair planner flew 7 of its 8 ordinary reaches touching
+  nothing (it refused the 8th).
+- **rammp-feeding's MuJoCo twin** runs feeding on a model of flatbot, with the
+  live wrist camera and SAM3, for checking and recording a run off the robot.
+
 ### Arm actuation
 
 ```mermaid
@@ -531,6 +567,6 @@ free of other work. Host setup: [Developer setup](/setup).
 | Perception | RF-DETR + odom3d stable 3D objects, SAM3 on demand | Who starts and stops SAM3 tracking for the UI |
 | Mapping | nvblox map from the scene camera and base odometry, drawn on the touchscreen | Engines and the planner using the map; selecting it in the demo profiles |
 | Fisheyes | Streamed to the touchscreen and projected around the chair for driving | Calibrated mounts; depth prediction so they feed the map and 3D perception |
-| Planning | cuRobo with the chair, seat and person boxes | Measured chair geometry; a base and chair URDF |
+| Planning | cuRobo with the chair, seat and person boxes; the boxes checked offline in a MuJoCo contact sim | Measured chair geometry; a base and chair URDF; no physics check of a plan on the robot |
 | Base | Engines drive the base through the MIB | Pose setpoints and seat control from ROS |
 | Safety | E-stop latch, watchdogs, the planner's world | Token enforcement on the arm and MIB; contact detection that stops the arm |
