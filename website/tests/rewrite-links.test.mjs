@@ -144,10 +144,12 @@ test('mounted: absolute, external and fragment-only links are left alone', () =>
   assert.equal(rewriteLinks(text, 'ramms', 'index.md', folderMount()), text)
 })
 
-test('mounted: a Markdown image of a published file is left for Nextra to import', () => {
-  const text = '![plot](images/plot.png)'
+test('mounted: a Markdown image of a published file stays relative, starting with ./, for Nextra to import', () => {
+  // Nextra imports `images/plot.png` as written, which the bundler takes for a package.
   const mount = folderMount()
-  assert.equal(rewriteLinks(text, 'ramms', 'index.md', mount), text)
+  assert.equal(rewriteLinks('![plot](images/plot.png)', 'ramms', 'index.md', mount), '![plot](./images/plot.png)')
+  assert.equal(rewriteLinks('![plot](./images/plot.png)', 'ramms', 'index.md', mount), '![plot](./images/plot.png)')
+  assert.equal(rewriteLinks('![plot](../images/plot.png)', 'ramms', 'guides/linux.md', mount), '![plot](../images/plot.png)')
   assert.deepEqual([...mount.linked], [])
 })
 

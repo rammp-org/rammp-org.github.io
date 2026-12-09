@@ -18,8 +18,8 @@ const PAGE_EXTENSIONS = new Set(['.md', '.mdx'])
 // - a published page, named with or without .md/.mdx, becomes its site path;
 // - a published file (an image, say) used from HTML or by a plain link is
 //   served from public/<slug>/, and recorded in mount.linked for compose to
-//   copy there. A Markdown image of one is left alone: Nextra imports it from
-//   the copied file;
+//   copy there. A Markdown image of one stays relative, made to start with
+//   ./ so that Nextra imports it from the copied file;
 // - any other file or folder in the repo, outside the mounted path or
 //   excluded from it, becomes a GitHub link (a raw.githubusercontent.com URL
 //   for an image), since it is not on the site;
@@ -137,7 +137,9 @@ export function resolveTarget(mount, fromRepoPath, target, kind) {
     if (page !== undefined) return `${page}${suffix}`
   }
   if (mount.assets.has(resolved)) {
-    if (kind === 'image') return null
+    // Nextra imports a Markdown image by its path, and `images/x.png` would
+    // be taken for a package: keep it relative, as `./images/x.png`.
+    if (kind === 'image') return file.startsWith('.') ? null : `./${file}${suffix}`
     mount.linked.add(resolved)
     return `/${mount.slug}/${encodePath(resolved.slice(mount.root.length + 1))}${suffix}`
   }
