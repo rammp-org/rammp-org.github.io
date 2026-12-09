@@ -32,3 +32,11 @@
   path: doc
   # doc/ has none of the default exclusions (superpowers, AGENTS.md, CLAUDE.md).
   exclude: []
+- repo: rammp-org/rammp-ui
+  slug: rammp-ui
+  title: Operator touchscreen (RammpUI)
+  # RammpUI keeps its guides in doc/, not docs/. Its links that leave doc/
+  # (the README) become GitHub links.
+  path: doc
+  # doc/ has none of the default exclusions (superpowers, AGENTS.md, CLAUDE.md).
+  exclude: []
