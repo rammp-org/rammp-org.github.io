@@ -101,7 +101,7 @@ function githubUrl(mount, repoPath, kind) {
 // `../tui` in cli.mdx, served at /sheppy/cli/, means /sheppy/tui/. One that
 // already lands on a published page works as written, and must not be
 // re-resolved from the file, where it could name something else.
-function reachesPageAsWritten(mount, fromRepoPath, file) {
+export function reachesPageAsWritten(mount, fromRepoPath, file) {
   const here = mount.pages.get(fromRepoPath)
   if (here === undefined) return false
   const landing = path.posix.normalize(path.posix.join(here, file)).replace(/\/?$/, '/')
@@ -219,6 +219,39 @@ function rewriteChunk(text, slug, pageRelPath, mount) {
       return rewritten === null ? attribute : `${lead}${quote}${rewritten}${quote}`
     })
   })
+}
+
+// Every link target in a page that rewriteLinks (given a mount) would look
+// at, as written: { target, kind, index }, with kind as for resolveTarget and
+// index the target's offset in text. scripts/check-source-docs.mjs checks
+// each one.
+export function linksIn(text) {
+  const links = []
+  let base = 0
+  text.split(FENCE).forEach((chunk, index) => {
+    if (index % 2 === 0) {
+      const code = inlineCodeRanges(chunk)
+      for (const match of chunk.matchAll(INLINE)) {
+        if (inside(code, match.index)) continue
+        links.push({ target: match[1], kind: closesImage(chunk, match.index) ? 'image' : 'link', index: base + match.index + 2 })
+      }
+      for (const match of chunk.matchAll(DEFINITION)) {
+        links.push({ target: match[2], kind: 'link', index: base + match.index + match[1].length })
+      }
+      for (const tag of chunk.matchAll(TAG)) {
+        if (inside(code, tag.index)) continue
+        for (const attribute of tag[0].matchAll(ATTRIBUTE)) {
+          links.push({
+            target: attribute[3] ?? attribute[4],
+            kind: attribute[2].toLowerCase() === 'src' ? 'source' : 'link',
+            index: base + tag.index + attribute.index + attribute[1].length + 1
+          })
+        }
+      }
+    }
+    base += chunk.length
+  })
+  return links.sort((a, b) => a.index - b.index)
 }
 
 function splitFragment(target) {

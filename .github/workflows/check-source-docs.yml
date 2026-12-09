@@ -1,0 +1,93 @@
+# Checks a source repo's docs in its pull requests, before they reach the site:
+# every relative link and image must resolve, every #fragment must name a
+# heading (github-slugger ids, as Nextra gives them), and no link may name the
+# site by its absolute https://rammp-org.github.io/ URL. A broken one fails
+# the source repo's PR instead of the site's next build, which would stop the
+# whole site deploying. See website/scripts/check-source-docs.mjs.
+#
+# Call it from a repo listed in sources.yml:
+#
+#   on: pull_request   # every PR: moving a file the docs link to breaks them too
+#   jobs:
+#     docs:
+#       uses: rammp-org/rammp-org.github.io/.github/workflows/check-source-docs.yml@main
+#       with:
+#         path: doc
+#
+# The mounted path, slug and exclusions come from the repo's entry in
+# sources.yml on the site's main branch; `path`, if given, must agree with it.
+# No Next build: it takes seconds.
+
+name: check source docs
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: The folder (or page) the site mounts from this repo, as in sources.yml. Optional for a listed repo; needed for one not listed yet.
+        type: string
+        required: false
+        default: ''
+      site-ref:
+        description: The site's branch to take the check (and sources.yml) from.
+        type: string
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: links and anchors
+    runs-on: ubuntu-latest
+    env:
+      CHECK: site/website/scripts/check-source-docs.mjs
+      REPO: ${{ github.repository }}
+      MOUNT_PATH: ${{ inputs.path }}
+    steps:
+      - name: Check out the site's scripts
+        uses: actions/checkout@v4
+        with:
+          repository: rammp-org/rammp-org.github.io
+          ref: ${{ inputs.site-ref }}
+          path: site
+          sparse-checkout: |
+            website/scripts
+            website/package-lock.json
+            sources.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Only yaml (to read sources.yml), at the site's locked version: no npm ci.
+      - name: Install yaml
+        run: |
+          version=$(node -p "require('./site/website/package-lock.json').packages['node_modules/yaml'].version")
+          npm install --prefix "$RUNNER_TEMP/deps" --no-audit --no-fund --silent "yaml@$version"
+          ln -s "$RUNNER_TEMP/deps/node_modules" site/website/node_modules
+
+      - name: Find the mounted path
+        id: mount
+        run: echo "path=$(node "$CHECK" --repo "$REPO" --dir . --path "$MOUNT_PATH" --print-path 1 | tail -n 1)" >> "$GITHUB_OUTPUT"
+
+      # The mounted path and every Markdown file (for anchors in links that
+      # leave it); the rest of the tree is listed but not downloaded.
+      - name: Check out the docs
+        uses: actions/checkout@v4
+        with:
+          path: source
+          filter: blob:none
+          sparse-checkout: |
+            /${{ steps.mount.outputs.path }}
+            *.md
+            *.mdx
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check links and anchors
+        working-directory: source
+        run: node "../$CHECK" --repo "$REPO" --dir . --path "$MOUNT_PATH"

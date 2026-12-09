@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { describeMount, rewriteLinks, sitePathFor } from '../scripts/rewrite-links.mjs'
+import { describeMount, linksIn, rewriteLinks, sitePathFor } from '../scripts/rewrite-links.mjs'
 
 const SLUG = 'kinova-gen3-ros2'
 
@@ -228,4 +228,14 @@ test('describeMount maps pages to site paths and keeps the rest as assets', () =
   assert.ok(mount.assets.has('doc/images/hero.webp'))
   assert.ok(!mount.assets.has('doc/PLAN.md'))
   assert.ok(mount.dirs.has('Scripts/tests'))
+})
+
+test('linksIn lists the targets rewriteLinks looks at, with their kind and offset', () => {
+  const text = '[a](a.md) ![b](b.png) [![c](c.svg)](d.md)\n`[e](e.md)`\n\n```\n[f](f.md)\n```\n[g]: g.md\n<img src="h.png"> <a href=\'i.md\'>i</a>\n'
+  const links = linksIn(text)
+  assert.deepEqual(links.map(({ target, kind }) => [target, kind]), [
+    ['a.md', 'link'], ['b.png', 'image'], ['c.svg', 'image'], ['d.md', 'link'],
+    ['g.md', 'link'], ['h.png', 'source'], ['i.md', 'link']
+  ])
+  for (const { target, index } of links) assert.equal(text.slice(index, index + target.length), target)
 })

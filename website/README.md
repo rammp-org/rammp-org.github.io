@@ -41,3 +41,34 @@ is left alone, for `npm run check:links` to report.
 Locally, a checkout beside this repo named after its repo (`../sheppy`) is
 used instead of a clone. For one named otherwise, set
 `DOCS_LOCAL_<SLUG>=<dir>`, e.g. `DOCS_LOCAL_RAMMS=../../ramms npm run dev`.
+
+## Checking a source repo's docs in its PRs
+
+A broken link in a source repo's docs stops the whole site deploying at its
+next build. Each source repo catches it in its own PRs instead, by calling
+[`check-source-docs.yml`](../.github/workflows/check-source-docs.yml):
+
+```yaml
+# .github/workflows/docs-check.yml in the source repo
+name: docs check
+on: pull_request   # every PR: moving a file the docs link to breaks them too
+jobs:
+  docs:
+    uses: rammp-org/rammp-org.github.io/.github/workflows/check-source-docs.yml@main
+    with:
+      path: doc   # what sources.yml mounts; must agree with it
+```
+
+It runs [`scripts/check-source-docs.mjs`](scripts/check-source-docs.mjs) over
+the PR's docs, resolving every link the way compose does, and fails on a
+relative link or image that resolves to nothing, a `#fragment` that names no
+heading (github-slugger ids, as Nextra gives them; a page's h1 gets none), an
+absolute `https://rammp-org.github.io/` link, or an `exclude` pattern that
+matches nothing. A fragment in a link to a Markdown file outside the mount
+(the README, say) is checked against the file as GitHub renders it. Links to
+other sections of the site (`/sheppy/...`) are not checked. No Next build: it
+takes seconds. Locally, with a checkout of the source repo:
+
+```bash
+node scripts/check-source-docs.mjs --repo rammp-org/ramms-sim --dir ../../ramms
+```
