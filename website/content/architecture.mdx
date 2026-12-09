@@ -32,9 +32,12 @@ flowchart LR
       Trk["object_tracker<br/>odom3d"]
       SAM["sam3<br/>(on demand)"]
     end
+    Map["mapper<br/>nvblox 3D map"]
+    MapS["ui_map_stream"]
     Plan["planner<br/>cuRobo"]
     Arm["arm<br/>kinova-gen3-ros2"]
     Cams["scene_camera, wrist_camera<br/>OAK-D drivers"]
+    Fish["six fisheyes<br/>GMSL drivers"]
     TF["arm_state_publisher, static_tf"]
   end
   subgraph Hardware
@@ -55,6 +58,10 @@ flowchart LR
   Eng -->|"/base/setpoint/twist"| MIB
   Joy --> MIB --> Wheels
   MIB -->|"/base/odom, /tf"| Trk
+  Cams --> Map
+  MIB -->|"odom -> base_link"| Map
+  Map -->|"/nvblox_node/mesh"| MapS --> Touch
+  Fish -->|"camera_stream_node"| Touch
 ```
 
 The layers, top to bottom:
@@ -66,10 +73,11 @@ The layers, top to bottom:
 | Orchestration | `orchestrator` | [rammp-orchestrator](https://github.com/rammp-org/rammp-orchestrator) | Which engine runs, when, with which resources |
 | Capabilities | `box_opening`, `grab_container`, `microwave`, `fridge`, `feeding`, `drinking`, ... | [rammp-kitchen-capability-engines](https://github.com/rammp-org/rammp-kitchen-capability-engines), [rammp-feeding](https://github.com/rammp-org/rammp-feeding), [rammp-drinking](https://github.com/rammp-org/rammp-drinking) | One task each: the motion sequence and the perception it needs |
 | Perception | `scene_segmenter`, `object_tracker`, `sam3` | [rammp-perception](https://github.com/rammp-org/rammp-perception) | What objects are where, with ids that stay stable |
+| Mapping | `mapper`, `ui_map_stream` | [rammp-mapping](https://github.com/rammp-org/rammp-mapping), rammp-UI-bridge | A 3D map of what the scene camera has seen, drawn around the chair on the touchscreen |
 | Planning | `planner` | [RAMMP-CuRobo](https://github.com/rammp-org/RAMMP-CuRobo) | Collision-free arm paths. Never moves the arm |
 | Arm control | `arm`, `arm_state_publisher` | [kinova-gen3-ros2](/kinova-gen3-ros2), [kinova-gen3-driver](https://github.com/rammp-org/kinova-gen3-driver) | Running trajectories and setpoints on the arm and gripper, at 1 kHz |
 | Base control | the MIB firmware | [RAMMP-mib-fw](https://github.com/rammp-org/RAMMP-mib-fw) | Drive modes, the joystick, the e-stop latch, odometry. See [Controlling the base](/controlling-the-base) |
-| Sensors | `scene_camera`, `wrist_camera` | [rammp-suite-software](https://github.com/rammp-org/rammp-suite-software) | Colour and depth from the two OAK-D PoE cameras |
+| Sensors | `scene_camera`, `wrist_camera`, `fisheye_*` | [rammp-suite-software](https://github.com/rammp-org/rammp-suite-software) | Colour and depth from the two OAK-D PoE cameras; colour from the six GMSL fisheyes around the chair |
 | Frames | `arm_state_publisher`, `static_tf` | kinova-gen3-ros2, rammp-tools | The arm model on `/arm/robot_description`, and the fixed transforms |
 
 ## Intent to action
@@ -240,6 +248,7 @@ flowchart TB
     OD["odom3d<br/>stable ids, 3D boxes<br/>/perception/object_detections"]
     S3["SAM3<br/>/perception/sam3/detect, tracking"]
     TaskP["engine's own perception<br/>(e.g. brim fit, mouth detection)"]
+    NV["nvblox<br/>3D map: mesh, ESDF slice"]
   end
   subgraph Plan
     CR["cuRobo<br/>plan_to_pose, plan_to_joints, blend"]
@@ -256,6 +265,10 @@ flowchart TB
   SC --> S3
   WC --> S3
   WC --> TaskP
+  SC --> NV
+  Odom --> NV
+  NV -->|"mesh"| UIm["touchscreen 3D view"]
+  NV -. "not used by engines yet" .-> Engine
   OD --> Engine(("engine"))
   S3 --> Engine
   TaskP --> Engine
@@ -277,8 +290,15 @@ flowchart TB
   same topics under `/wrist_camera/`. See [OAK-D Pro PoE camera](/oak-d-pro-poe).
 - **Base:** the MIB publishes `/base/odom` and the `odom -> base_link`
   transform, plus `/base/imu` and `/base/battery_state`.
-- Six GMSL fisheye cameras around the Gen 1.5 chair have drivers and run in
-  the Gen 1.5 profiles; nothing in the task pipeline consumes them yet.
+- **Fisheyes:** six GMSL fisheye cameras around the Gen 1.5 chair (front,
+  side and rear, left and right; 1920x1200, about 200° each), on
+  `/fisheye_<position>_<side>/image_raw/compressed`. They are for the user:
+  the UI bridge's `camera_stream_node` sends each one to the touchscreen with
+  its lens model and pose, and RammpUI projects them around the chair, so the
+  user can see around it while driving. They give colour only, so they don't
+  feed the map or 3D perception; that waits on depth prediction from their
+  images. Their mounts on the chair are not calibrated yet. They run in the
+  `gen_1_5_full` and demo profiles.
 
 ### Perception
 
@@ -302,6 +322,37 @@ Three nodes, all GPU containers except odom3d
 Engines add their own fine perception on the wrist camera where the task needs
 millimetres: a brim detector and circle fit for the container, MediaPipe mouth
 detection for feeding and drinking.
+
+### Mapping
+
+The `mapper` node runs NVIDIA nvblox (Isaac ROS) on the GPU
+([rammp-mapping](https://github.com/rammp-org/rammp-mapping)). It builds a 3D
+map of everything the scene camera has seen: each depth image, placed in the
+`odom` frame by the base's odometry and the camera's transforms, is fused into
+a TSDF (a voxel grid of distances to the nearest surface), at 5 cm voxels.
+
+- **In:** the scene camera's depth and colour, and `/tf` from `odom` to the
+  camera (the MIB's `odom -> base_link`, then the fixed mounts).
+- **Out:** `/nvblox_node/mesh`, the surfaces as the blocks that changed (5 times
+  a second); `/nvblox_node/static_esdf_pointcloud` and
+  `/nvblox_node/static_map_slice`, a 2D map of the distance to the nearest
+  obstacle, the form a planner reads.
+- **Memory:** the map keeps what is out of view (nvblox's decay is off), so it
+  grows as the chair drives around; a moved object is corrected when the camera
+  sees it again. Blocks more than 7 m from the chair are dropped.
+
+`ui_map_stream` (the UI bridge's `map_stream_node`) keeps the whole mesh and
+sends it to the touchscreen, with the chair's pose in it, about twice a second.
+RammpUI draws it around the chair in the 3D view, so the user sees the room the
+chair has mapped, not only what the camera sees now.
+
+Today only the UI uses the map. It is the geometry the engines could use next:
+real obstacles for the planner's world instead of hand-placed boxes, and
+surfaces and free space to place things on. No engine reads it yet.
+
+Both nodes are in the manifest (`mapper`, `ui_map_stream`), but no profile in
+`december_2026/profiles/` selects them yet, so add them to your profile to run
+the map.
 
 ### Planning
 
@@ -380,6 +431,8 @@ The modes, the state machine and the e-stop latch are in
 | Wrist colour, depth | `/wrist_camera/...` | wrist_camera | sam3, engines | 10 Hz |
 | Raw detections | `/perception/object_detections_raw` | scene_segmenter | odom3d | every 3rd frame |
 | Tracked objects | `/perception/object_detections` | odom3d | orchestrator, engines | per frame |
+| 3D map | `/nvblox_node/mesh`, `/nvblox_node/static_map_slice` | mapper | ui_map_stream (to the UI) | 5 Hz |
+| Fisheye images | `/fisheye_*/image_raw/compressed` | fisheye_* | UI bridge's `camera_stream_node` (to the UI) | up to 10 Hz sent |
 | Prompted detection | `/perception/sam3/detect` (service) | sam3 | engines | on call |
 | Arm model | `/arm/robot_description` | arm_state_publisher | arm, planner, engines | latched |
 | Transforms | `/tf`, `/tf_static` | MIB, arm_state_publisher, static_tf | everyone | |
@@ -412,7 +465,8 @@ are per robot, in rammp-deployments' `config/robots/<robot>/transforms/`.
 - **Watchdogs.** Arm streams stop when setpoints stop, the Kortex link drops
   after 20 ms without a frame, and the base stops after 300 ms without a twist.
 - **Contact detection** in the arm driver is set to observe (log only) on
-  flatbot, not to stop the arm.
+  the nightly arm that flatbot's profiles run, not to stop the arm. The
+  release arm in the demo launch keeps the driver's default, enforce.
 - **The planner's world** keeps paths out of the chair, seat and person boxes.
   The boxes are estimates, not measured on flatbot.
 
@@ -474,7 +528,9 @@ free of other work. Host setup: [Developer setup](/setup).
 | --- | --- | --- |
 | Intent | Tap an object, pick an action, engine prompts with Stop/Retry/Continue | Voice input; readable button labels (they show the raw action id) |
 | Orchestration | Engine registration, one run at a time, tokens, timeouts, cleanup | Engine liveness (a crashed engine stays registered); engines delegating to each other (`request_intent`) in real tasks |
-| Perception | RF-DETR + odom3d stable 3D objects, SAM3 on demand | Who starts and stops SAM3 tracking for the UI; using the fisheyes |
+| Perception | RF-DETR + odom3d stable 3D objects, SAM3 on demand | Who starts and stops SAM3 tracking for the UI |
+| Mapping | nvblox map from the scene camera and base odometry, drawn on the touchscreen | Engines and the planner using the map; selecting it in the demo profiles |
+| Fisheyes | Streamed to the touchscreen and projected around the chair for driving | Calibrated mounts; depth prediction so they feed the map and 3D perception |
 | Planning | cuRobo with the chair, seat and person boxes | Measured chair geometry; a base and chair URDF |
 | Base | Engines drive the base through the MIB | Pose setpoints and seat control from ROS |
 | Safety | E-stop latch, watchdogs, the planner's world | Token enforcement on the arm and MIB; contact detection that stops the arm |
