@@ -22,6 +22,7 @@ export default {
   'controlling-the-base': 'Controlling the base',
   'oak-d-pro-poe': 'OAK-D Pro PoE camera',
   'robotiq-2f-85': 'Robotiq 2F-85 gripper',
+  'rammp-ui': 'Operator touchscreen (RammpUI)',
   '-- simulation': { type: 'separator', title: 'Simulation' },
   ramms: 'RAMMS simulator',
   '-- status': { type: 'separator', title: 'Robot status' },
