@@ -25,6 +25,7 @@ export default {
   'rammp-ui': 'Operator touchscreen (RammpUI)',
   '-- simulation': { type: 'separator', title: 'Simulation' },
   ramms: 'RAMMS simulator',
+  'ramms-tools': 'RAMMS tools (Python)',
   '-- status': { type: 'separator', title: 'Robot status' },
   battery: { title: 'Chair battery', href: '/battery/' },
   contributing: { display: 'hidden' }
