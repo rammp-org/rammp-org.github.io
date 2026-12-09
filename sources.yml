@@ -43,8 +43,5 @@
 - repo: rammp-org/ramms-tools
   slug: ramms-tools
   title: RAMMS tools (Python)
-  # Until rammp-org/ramms-tools#31 merges, its docs/ guides are on this
-  # branch. Drop this line before merging.
-  ref: docs/guides
   # docs/ has none of the default exclusions (superpowers, AGENTS.md, CLAUDE.md).
   exclude: []
