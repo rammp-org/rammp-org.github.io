@@ -1,4 +1,5 @@
-# Repos whose docs/ directory is published as part of this site.
+# Repos whose docs are published as part of this site: the docs/ directory,
+# or the folder or single page `path` names (a page becomes the section index).
 # slug is the path it mounts at, and must also appear in website/content/_meta.js.
 - repo: rammp-org/sheppy
   slug: sheppy
@@ -23,3 +24,11 @@
   title: Teleoperating the arm
   # docs/superpowers holds the design spec and plan; not user-facing.
   exclude: [superpowers]
+- repo: rammp-org/ramms-sim
+  slug: ramms
+  title: RAMMS simulator
+  # The simulator keeps its guides in doc/, not docs/. Its links that leave
+  # doc/ (the README, scripts) become GitHub links.
+  path: doc
+  # doc/ has none of the default exclusions (superpowers, AGENTS.md, CLAUDE.md).
+  exclude: []
