@@ -1,0 +1,676 @@
+---
+title: System architecture
+---
+
+# System architecture
+
+How the December 2026 prototype works end to end: what runs where, how data
+moves, how a tap on the touchscreen becomes an arm or base motion, and how the
+whole thing is deployed. It describes flatbot and the Gen 1.5 chair as of
+December 2026; each section links the page or repo that owns the details.
+
+Everything on the robot is ROS 2 Humble on Cyclone DDS (domain 0), running on
+one Jetson AGX Orin as Docker containers that [sheppy](/sheppy) starts from one
+manifest. The exception is the wheelchair base: its controller, the MIB, is a
+microcontroller that speaks DDS directly, so there is no base driver node on
+the Jetson.
+
+## The system at a glance
+
+```mermaid
+flowchart LR
+  subgraph User
+    Touch["Touchscreen<br/>RammpUI (Unreal)"]
+    Joy["Joystick / HMI"]
+  end
+  subgraph Jetson["Jetson AGX Orin (ROS 2, sheppy containers)"]
+    Bridge["ui_bridge"]
+    Orch["orchestrator"]
+    Eng["capability engines<br/>(kitchen, feeding, drinking)"]
+    subgraph Perception
+      Seg["scene_segmenter<br/>RF-DETR"]
+      Trk["object_tracker<br/>odom3d"]
+      SAM["sam3<br/>(on demand)"]
+    end
+    Map["mapper<br/>nvblox 3D map"]
+    MapS["ui_map_stream"]
+    Plan["planner<br/>cuRobo"]
+    Arm["arm<br/>kinova-gen3-ros2"]
+    Cams["scene_camera, wrist_camera<br/>OAK-D drivers"]
+    Fish["six fisheyes<br/>GMSL drivers"]
+    TF["arm_state_publisher, static_tf"]
+  end
+  subgraph Hardware
+    Gen3["Kinova Gen3 + Robotiq 2F-85"]
+    MIB["MIB (ESP32-P4)<br/>base controller"]
+    Wheels["drive boards"]
+  end
+  Touch <-->|"Unreal Remote Control<br/>WebSocket"| Bridge
+  Bridge <-->|"RequestUserInput action"| Orch
+  Orch <-->|"activate / execute_action"| Eng
+  Cams --> Seg --> Trk -->|"/perception/object_detections"| Orch
+  Trk --> Eng
+  Eng -->|"/perception/sam3/detect"| SAM
+  Eng -->|"go_to_* actions"| Arm
+  Eng -->|"plan_to_*"| Plan
+  Arm -->|"plan request"| Plan
+  Arm <-->|"Kortex, 1 kHz"| Gen3
+  Eng -->|"/base/setpoint/twist"| MIB
+  Joy --> MIB --> Wheels
+  MIB -->|"/base/odom, /tf"| Trk
+  Cams --> Map
+  MIB -->|"odom -> base_link"| Map
+  Map -->|"/nvblox_node/mesh"| MapS --> Touch
+  Fish -->|"camera_stream_node"| Touch
+```
+
+The layers, top to bottom:
+
+| Layer | Nodes | Repo | What it owns |
+| --- | --- | --- | --- |
+| User interface | `unreal_ui` | [rammp-ui](https://github.com/rammp-org/rammp-ui) | The touchscreen: the 3D view, camera feeds, detected objects to tap, and one panel of buttons |
+| UI bridge | `ui_bridge` | [rammp-UI-bridge](https://github.com/rammp-org/rammp-UI-bridge) | The only link between Unreal and ROS. No task logic |
+| Orchestration | `orchestrator` | [rammp-orchestrator](https://github.com/rammp-org/rammp-orchestrator) | Which engine runs, when, with which resources |
+| Capabilities | `box_opening`, `grab_container`, `microwave`, `fridge`, `feeding`, `drinking`, ... | [rammp-kitchen-capability-engines](https://github.com/rammp-org/rammp-kitchen-capability-engines), [rammp-feeding](https://github.com/rammp-org/rammp-feeding), [rammp-drinking](https://github.com/rammp-org/rammp-drinking) | One task each: the motion sequence and the perception it needs |
+| Perception | `scene_segmenter`, `object_tracker`, `sam3` | [rammp-perception](https://github.com/rammp-org/rammp-perception) | What objects are where, with ids that stay stable |
+| Mapping | `mapper`, `ui_map_stream` | [rammp-mapping](https://github.com/rammp-org/rammp-mapping), rammp-UI-bridge | A 3D map of what the scene camera has seen, drawn around the chair on the touchscreen |
+| Planning | `planner` | [RAMMP-CuRobo](https://github.com/rammp-org/RAMMP-CuRobo) | Collision-free arm paths. Never moves the arm |
+| Arm control | `arm`, `arm_state_publisher` | [kinova-gen3-ros2](/kinova-gen3-ros2), [kinova-gen3-driver](https://github.com/rammp-org/kinova-gen3-driver) | Running trajectories and setpoints on the arm and gripper, at 1 kHz |
+| Base control | the MIB firmware | [RAMMP-mib-fw](https://github.com/rammp-org/RAMMP-mib-fw) | Drive modes, the joystick, the e-stop latch, odometry. See [Controlling the base](/controlling-the-base) |
+| Sensors | `scene_camera`, `wrist_camera`, `fisheye_*` | [rammp-suite-software](https://github.com/rammp-org/rammp-suite-software) | Colour and depth from the two OAK-D PoE cameras; colour from the six GMSL fisheyes around the chair |
+| Frames | `arm_state_publisher`, `static_tf` | kinova-gen3-ros2, rammp-tools | The arm model on `/arm/robot_description`, and the fixed transforms |
+
+## Intent to action
+
+The user never picks a program; they pick an object, then one of the things
+the system can do with it. Nothing on the robot moves until they press a
+button for an action.
+
+### How the user expresses intent
+
+RammpUI is an Unreal Engine app on the touchscreen. It shows the scene camera,
+a 3D view of the chair and arm, and the objects perception has found. The user
+can:
+
+- tap an object (in the 3D view or the camera image) to select it, or tap empty
+  space to deselect;
+- press a button on the panel. The panel's title, text, buttons and progress
+  bar are built from JSON that the current owner of the UI sends.
+
+There is no voice input in the prototype. The screen can be mirrored to a
+browser over WebRTC (port 8080) for a remote operator.
+
+Unreal is not a ROS participant. `ui_bridge` talks to it over Unreal Remote
+Control (WebSocket on port 30020) and streams camera frames to it over TCP on
+port 30030. On the ROS side the bridge serves one action,
+`/ui_bridge_node/request_user_input` (`RequestUserInput`): a goal shows a
+panel; an object tap comes back as feedback; a button press ends the goal with
+the button's id. Only one goal is open at a time, and only the holder of the
+`ui_control` token can open one. Details:
+[NODE_INTERFACE.md](https://github.com/rammp-org/rammp-UI-bridge/blob/main/docs/NODE_INTERFACE.md).
+
+### From a tap to an engine
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant UI as RammpUI
+  participant B as ui_bridge
+  participant O as orchestrator
+  participant E as capability engine
+  participant R as arm / planner / base
+  O->>B: RequestUserInput goal (idle panel, detected objects)
+  U->>UI: tap "food container"
+  UI->>B: object_tapped
+  B-->>O: feedback: object_tapped
+  O->>E: ENGINE/activate (for each engine claiming that class)
+  E-->>O: available actions
+  O->>B: panel with one button per action
+  U->>UI: press "grab"
+  UI->>B: button_press
+  B-->>O: result: button action:grab_container:grab
+  O->>O: lock resources, mint an execution token
+  O->>B: hand ui_control to the token
+  O->>E: ENGINE/execute_action (with the token)
+  loop until done, cancelled or failed
+    E->>R: perception, planning and motion calls
+    E->>B: its own panels (Stop, Retry, Continue)
+    E-->>O: progress
+  end
+  E-->>O: result
+  O->>O: release token, publish /reset, reopen the idle panel
+```
+
+The orchestrator holds the idle panel open (it re-sends it every 0.2 s if it
+lapses) and subscribes to `/perception/object_detections`. When the user taps
+an object, it asks every engine that registered for that object's class what
+it can do now (`/<engine>/activate`, which returns `ActionAvailability`), and
+turns each available action into a button.
+
+When the user presses one, the orchestrator:
+
+1. refuses if another action is running (`already_executing`);
+2. locks the action's `required_resources` (arm, base, UI, camera stream);
+3. mints one token for this run and hands it to the UI bridge's `ui_control`
+   and, where the deployment declares them, to the arm and base controls;
+4. sends `/<engine>/execute_action` with the token.
+
+The engine then owns the run. It draws its own panels on the touchscreen (the
+token lets it), so every prompt during a task, such as "tap where to put it" or
+"move the wheelchair, then press Continue", comes from the engine. Every engine
+panel has a Stop button.
+
+When the run ends, however it ends, the orchestrator takes the UI back, hides
+the engine's camera overlay, publishes `/reset` (the planner drops the run's
+obstacles) and a DISABLE drive command for the base, and shows the idle panel
+again.
+
+Timeouts: 10 s for an engine to answer, 10 s for it to accept the goal, and
+120 s without a progress message (each progress message resets the clock).
+Pause, resume and cancel go through `/rammp_orchestrator/control`, which the
+orchestrator forwards to the running engine's `/<engine>/control`.
+
+### Orchestrator states
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> BOOT
+  BOOT --> BROWSE
+  BROWSE --> OBJECT_SELECTED : object tapped
+  OBJECT_SELECTED --> BROWSE : deselect
+  OBJECT_SELECTED --> EXECUTING : action pressed
+  EXECUTING --> DELEGATED : engine asks for another intent
+  DELEGATED --> EXECUTING
+  EXECUTING --> BROWSE : done, cancelled or failed
+  BROWSE --> SYSTEM_RECOVERY : fault
+  SYSTEM_RECOVERY --> BROWSE : fault cleared
+```
+
+`DELEGATED` (one engine handing a sub-task to another through `request_intent`)
+is implemented in the orchestrator and exercised by its mock engines, but no
+deployed engine uses it yet.
+
+Full flows, with every message: the orchestrator's
+[RUNTIME_FLOWS.md](https://github.com/rammp-org/rammp-orchestrator/blob/dev/rammp_orchestrator/docs/RUNTIME_FLOWS.md).
+
+### Capability engines
+
+A capability engine is one ROS node per task, built on `CapabilityEngine` in
+rammp-kitchen-capability-engines. An engine declares:
+
+- `perception_classes`: the objects it acts on (it is offered when one is tapped);
+- `actions`: the behaviours it offers, each one `Action`;
+- `required_resources`: what it needs locked while it runs.
+
+It implements `execute(action_id, params, ctx)`. `ctx` gives it progress
+reporting, checkpoints, UI panels and overlays, and writes to the shared world
+state. `self.arm` and `self.base` wrap the arm and base interfaces. On start the
+engine registers with `/rammp_orchestrator/register_engine` and keeps retrying
+until it is accepted. It moves nothing outside an action the orchestrator
+started, and on the real robot it moves nothing at all unless its deployment
+sets `allow_execute: true`.
+
+| Engine | Task |
+| --- | --- |
+| `grab_container` | Grab the food container by its brim |
+| `place_container` | Put it down on a spot on the table the user taps |
+| `box_opening` | Press the container's lid button, lift the lid off, set it down |
+| `microwave` | Open and close the microwave door |
+| `microwave_place` | Put the held container into the microwave, or take it out |
+| `button_press` | Press a button on the microwave panel |
+| `fridge`, `fridge_hook` | Open and close the fridge door, driving the base where needed |
+| `fridge_peering_mode` | Look into the fridge with the wrist camera; the user taps the food to fetch |
+| `feeding` | Pick up the fork, one bite per tap, put the fork back ([rammp-feeding](https://github.com/rammp-org/rammp-feeding)) |
+| `drinking` | Pick up the cup by its handle, give a sip, put it back ([rammp-drinking](https://github.com/rammp-org/rammp-drinking)) |
+
+To write one, start from the repo's
+[README](https://github.com/rammp-org/rammp-kitchen-capability-engines#readme)
+and the orchestrator's
+[ENGINE_DEVELOPER_GUIDE.md](https://github.com/rammp-org/rammp-orchestrator/blob/dev/rammp_orchestrator/docs/ENGINE_DEVELOPER_GUIDE.md).
+
+### Task-specific guidance on the touchscreen
+
+Once an action is running, the engine holds the UI's control token and can talk
+to the user directly through the UI bridge; the orchestrator is not involved
+until the action ends. It has four channels, and a library for each.
+
+```mermaid
+flowchart LR
+  subgraph Engine["capability engine"]
+    RunUI["capability_ui.RunUI<br/>panels, Stop, questions"]
+    Tools["ramms_ui_tools<br/>draws the overlay frame"]
+    Stick["joystick reader<br/>GuideModel"]
+  end
+  RunUI -->|"RequestUserInput<br/>panel JSON + objects"| B["ui_bridge"]
+  Tools -->|"/engine_overlay/image_raw<br/>EngineOverlayImage"| B
+  B -->|"button_press, object_tapped,<br/>image_tapped"| RunUI
+  B <--> UI["RammpUI<br/>panel, camera overlay,<br/>3D view"]
+  J["HMI joystick"] -->|"/rammp/joystick/xy_twist<br/>(base in SHARED)"| Stick
+```
+
+**1. The panel.** A title, a message, buttons, an optional progress bar and a
+style (normal, warning, error), sent as JSON on the bridge's
+`request_user_input` action. A button press comes back with its `button_id`.
+Engines don't build this JSON by hand: `RunUI` in the repo's
+`shared/capability_ui` puts a Stop button on every panel, and gives an engine
+`ask` (a question with buttons), `retry`, `notice`, `done`, `error` and
+`motion` (a panel shown while the arm moves, with Stop wired to the engine's
+cancel). Examples: `place_container`'s "Place here", `fridge`'s "Move your
+wheelchair, then press Continue".
+
+**2. Tappable objects and POIs.** With a panel, an engine can send `objects`:
+each a box on the scene camera's image or on its own overlay image, with an
+optional 3D pose and size. RammpUI draws them on every surface: boxes on the
+camera image, 3D boxes and labels in the 3D view, and POIs (point-of-interest
+markers) for objects with no 3D pose or off screen, at the edge of the view.
+The selected one is amber everywhere. A tap on one comes back as
+`object_tapped`; a tap on the image away from every object comes back as
+`image_tapped` with its pixel, which is how `place_container` lets the user tap
+the spot on the table. Objects and their format:
+[USER_INPUT_JSON_SCHEMA.md](https://github.com/rammp-org/rammp-UI-bridge/blob/main/docs/USER_INPUT_JSON_SCHEMA.md).
+
+**3. The engine overlay.** An engine can stream its own image to the
+touchscreen's camera overlay: `ctx.publish_overlay_image(frame)` publishes
+`EngineOverlayImage` (the image plus the run's token) on
+`/engine_overlay/image_raw`, and `ctx.set_overlay_visible(True)` opens the
+overlay on screen. The orchestrator hides it when the action ends. The image
+doesn't have to be the raw camera. The engine can draw its own UI into it:
+a title band, the camera image with boxes and labels, an info band, guides,
+progress. A tap on the overlay comes back in the pixels of the frame the engine
+drew.
+
+The tooling for that is `ramms_ui_tools`, in
+[ramms-demo-ui-tools](https://github.com/rammp-org/ramms-demo-ui-tools):
+numpy, OpenCV and PIL, no ROS. `Overlay` describes a frame, `render()` draws it,
+and `Feed` redraws it on its own thread (about 24 frames a second) and maps a
+tap back to camera pixels. It comes with building-block examples (tap to pick a
+SAM3 mask, tap two corners, loading bars, labelled 3D boxes that stay on
+objects as the camera moves, joystick guides) and whole-task examples
+(microwave peering, feeding, drinking, choosing a spot on a table, parking the
+chair for a task). Its [style guide](https://github.com/rammp-org/ramms-demo-ui-tools/blob/main/docs/STYLE_GUIDE.md)
+keeps every team's frames looking like one UI: yellow marks only the selected
+item or a hold in progress, text is at least 28 px in a 720 px frame, and
+colours come from named roles, not raw values.
+
+In use now: `fridge_hook`'s line-up guide draws the wrist camera with the
+fridge's target outline, a top view of the chair against the spot, and the next
+move ("turn right", "forward") while the user drives into place, then offers
+**Open the door**. The same guide for the microwave and for the table
+(`grab_container`, `place_container`) is in open pull requests
+([#173](https://github.com/rammp-org/rammp-kitchen-capability-engines/pull/173),
+[#175](https://github.com/rammp-org/rammp-kitchen-capability-engines/pull/175)).
+
+**4. The joystick.** An engine can use the chair's joystick as an input, in
+two ways:
+
+- **The user drives, the engine guides.** The base stays in the user's hands
+  and the engine reads where the chair is from odometry. The line-up guides
+  above work this way: the arm holds still, the user drives, and the overlay
+  says when the chair is in place.
+- **The engine takes the stick.** The engine asks the MIB for SHARED mode
+  (`self.base.request_mode("shared")`, with `"base"` in its
+  `required_resources`). The stick then stops driving the chair, and the engine
+  reads it on `/rammp/joystick/xy_twist` as a selector or a pointer: flick
+  to step through items, hold a direction to exit. `ramms_ui_tools`'
+  `GuideModel` turns the stick and the base's state into events and draws the
+  guide that says who has the stick and what each direction does.
+
+Two rules from that guide apply to every engine that takes the stick. The user
+can always exit with the stick alone (a 1.5 s hold), because they may not be
+able to reach the screen. And driving is handed back only once the stick has
+been centred for 0.5 s, because the MIB doesn't check the stick when driving
+is re-enabled, so a stick still held over would drive the chair at once. No
+merged engine takes the chair's stick yet: `fridge_peering_mode` steers the
+wrist camera from a gamepad on `/joy`, and its shelf view, which takes the
+chair's stick in SHARED to pick an item, is an open pull request
+([#153](https://github.com/rammp-org/rammp-kitchen-capability-engines/pull/153)).
+
+## Perception, planning, actuation
+
+Inside an engine's run, the pipeline is the same for every task: find the
+target, plan a path that avoids the chair, the person and the scene, then run
+it on the arm (or drive the base).
+
+```mermaid
+flowchart TB
+  subgraph Sense
+    SC["scene_camera<br/>OAK-D Pro W, 640x400, 15 fps"]
+    WC["wrist_camera<br/>OAK-D Pro, 10 fps"]
+    Odom["MIB<br/>/base/odom, odom -> base_link"]
+  end
+  subgraph Perceive
+    RF["RF-DETR-Seg<br/>/perception/object_detections_raw"]
+    OD["odom3d<br/>stable ids, 3D boxes<br/>/perception/object_detections"]
+    S3["SAM3<br/>/perception/sam3/detect, tracking"]
+    TaskP["engine's own perception<br/>(e.g. brim fit, mouth detection)"]
+    NV["nvblox<br/>3D map: mesh, ESDF slice"]
+  end
+  subgraph Plan
+    CR["cuRobo<br/>plan_to_pose, plan_to_joints, blend"]
+    W["collision world<br/>chair, seat, person, floor<br/>+ engine's obstacles"]
+  end
+  subgraph Act
+    K2["kinova-gen3-ros2<br/>go_to_*, execute_joint_trajectory,<br/>streaming setpoints, gripper"]
+    KD["kinova-gen3-driver<br/>1 kHz real-time loop"]
+    G3["Gen3 arm + 2F-85"]
+    MIB2["MIB -> drive boards"]
+  end
+  SC --> RF --> OD
+  Odom --> OD
+  SC --> S3
+  WC --> S3
+  WC --> TaskP
+  SC --> NV
+  Odom --> NV
+  NV -->|"mesh"| UIm["touchscreen 3D view"]
+  NV -. "not used by engines yet" .-> Engine
+  OD --> Engine(("engine"))
+  S3 --> Engine
+  TaskP --> Engine
+  Engine --> K2
+  Engine -.-> CR
+  W --- CR
+  K2 --> CR
+  K2 --> KD --> G3
+  Engine -->|"/base/setpoint/twist"| MIB2
+```
+
+### Sensing
+
+- **Scene camera:** an OAK-D Pro W PoE looking over the workspace, on the
+  sensor network. `/scene_camera/color/image_raw`,
+  `/scene_camera/depth/image_rect_raw`, at 640x400 and 15 fps.
+- **Wrist camera:** an OAK-D Pro PoE on the arm's wrist, cabled through the
+  arm's Vision Puck (a 100 Mbit/s link, hence 10 fps and H.264 colour). The
+  same topics under `/wrist_camera/`. See [OAK-D Pro PoE camera](/oak-d-pro-poe).
+- **Base:** the MIB publishes `/base/odom` and the `odom -> base_link`
+  transform, plus `/base/imu` and `/base/battery_state`.
+- **Fisheyes:** six GMSL fisheye cameras around the Gen 1.5 chair (front,
+  side and rear, left and right; 1920x1200, about 200° each), on
+  `/fisheye_<position>_<side>/image_raw/compressed`. They are for the user:
+  the UI bridge's `camera_stream_node` sends each one to the touchscreen with
+  its lens model and pose, and RammpUI projects them around the chair, so the
+  user can see around it while driving. They give colour only, so they don't
+  feed the map or 3D perception; that waits on depth prediction from their
+  images. Their mounts on the chair are not calibrated yet. They run in the
+  `gen_1_5_full` and demo profiles.
+
+### Perception
+
+Three nodes, all GPU containers except odom3d
+([rammp-perception](https://github.com/rammp-org/rammp-perception)):
+
+- **`scene_segmenter`** (RF-DETR-Seg, always on): masks and boxes for the
+  prototype's classes (food container, drink cup, fridge, microwave, table) on
+  the scene camera.
+- **`object_tracker`** (odom3d, CPU): combines those detections with depth,
+  camera intrinsics and the base's odometry into world-anchored 3D boxes with
+  ids that stay the same while the chair moves (`microwave_2` stays
+  `microwave_2`). This is `/perception/object_detections`, the list the
+  orchestrator shows the user and engines read targets from. It also publishes
+  `/perception/table_clear`, the free part of each table.
+- **`sam3`** (on demand): open-vocabulary detection from text prompts on any
+  image topic (`/perception/sam3/detect`), and tracking sessions
+  (`start_tracking` / `stop_tracking`). Engines use it for parts the fixed
+  class list doesn't cover, like a cup handle or the food in a bowl.
+
+Engines add their own fine perception on the wrist camera where the task needs
+millimetres: a brim detector and circle fit for the container, MediaPipe mouth
+detection for feeding and drinking.
+
+### Mapping
+
+The `mapper` node runs NVIDIA nvblox (Isaac ROS) on the GPU
+([rammp-mapping](https://github.com/rammp-org/rammp-mapping)). It builds a 3D
+map of everything the scene camera has seen: each depth image, placed in the
+`odom` frame by the base's odometry and the camera's transforms, is fused into
+a TSDF (a voxel grid of distances to the nearest surface), at 5 cm voxels.
+
+- **In:** the scene camera's depth and colour, and `/tf` from `odom` to the
+  camera (the MIB's `odom -> base_link`, then the fixed mounts).
+- **Out:** `/nvblox_node/mesh`, the surfaces as the blocks that changed (5 times
+  a second); `/nvblox_node/static_esdf_pointcloud` and
+  `/nvblox_node/static_map_slice`, a 2D map of the distance to the nearest
+  obstacle, the form a planner reads.
+- **Memory:** the map keeps what is out of view (nvblox's decay is off), so it
+  grows as the chair drives around; a moved object is corrected when the camera
+  sees it again. Blocks more than 7 m from the chair are dropped.
+
+`ui_map_stream` (the UI bridge's `map_stream_node`) keeps the whole mesh and
+sends it to the touchscreen, with the chair's pose in it, about twice a second.
+RammpUI draws it around the chair in the 3D view, so the user sees the room the
+chair has mapped, not only what the camera sees now.
+
+Today only the UI uses the map. It is the geometry the engines could use next:
+real obstacles for the planner's world instead of hand-placed boxes, and
+surfaces and free space to place things on. No engine reads it yet.
+
+Both nodes are in the manifest (`mapper`, `ui_map_stream`), but no profile in
+`december_2026/profiles/` selects them yet, so add them to your profile to run
+the map.
+
+### Planning
+
+The `planner` node wraps NVIDIA cuRobo on the GPU
+([RAMMP-CuRobo](https://github.com/rammp-org/RAMMP-CuRobo)). It takes a goal
+pose or joint configuration and returns a collision-free, time-parameterised
+joint trajectory. It never moves the arm.
+
+- **Interfaces:** actions `/rammp_curobo/plan_to_pose`,
+  `/rammp_curobo/plan_to_joints`, `/rammp_curobo/blend` (several targets in one
+  smooth motion); services `/rammp_curobo/set_world`,
+  `/rammp_curobo/add_obstacles`, `/rammp_curobo/update_scene`. All poses are in
+  `arm_mount`.
+- **The world:** at boot, the robot's `curobo/planner.yaml` from
+  rammp-deployments: the floor and box models of the chair, seat and seated
+  person. An engine adds its own obstacles for a run (a table, the microwave)
+  and `/reset` drops them afterwards. The `*_empty_world` profiles leave the
+  chair and person out, so they need someone on the e-stop.
+- **Who calls it:** mostly the arm node itself. An engine sends a `go_to_*`
+  goal to the arm, and the arm asks the planner for the path and runs it. Engines
+  that need to inspect a path first call the planner directly and then hand the
+  trajectory to `execute_joint_trajectory`.
+
+#### How a plan is checked, and where physics comes in
+
+On the robot, planning is geometric. No step runs a physics simulation of
+contact before or during a move.
+
+- **cuRobo** models the arm as a set of spheres and the world as boxes. Its
+  optimiser (trajectory optimisation on the GPU) pushes the path away from
+  collisions: a pose costs more the closer a sphere comes to a box, starting
+  3 cm out (`collision_activation_distance`), and the boxes carry 2 cm of
+  padding. A goal it can't reach without collision is refused. The planner then
+  checks its own output before returning it (finite values, joint position and
+  velocity limits, no jumps between points).
+- **The engines' PyBullet model** is used kinematically: they set the arm's
+  joints and query it for inverse kinematics and for the clearance between the
+  arm, what it holds, and the chair and scene boxes. They don't step the
+  physics. Engines use it to check that a candidate grasp or approach pose is
+  reachable and clear before asking cuRobo for the path.
+- **Contact tasks** (pressing a button, hooking a door, closing on a brim) are
+  checked for kinematic feasibility before they run: can the arm reach the
+  contact poses, clear of the chair? That check is done in cuRobo or PyBullet,
+  depending on the task. cuRobo always avoids the wheelchair body.
+- **The arm driver** uses rigid-body dynamics (Pinocchio: gravity, Jacobians,
+  the mass matrix) to control the arm, and a momentum observer that estimates
+  the external torque on each joint of the real arm. That detects a collision
+  as it happens (about 25 ms behind); it doesn't predict one.
+
+Rigid-body contact simulation is used offline, to check the planner, not while
+planning:
+
+- **`mebot_sim`** in RAMMP-CuRobo (`make sim`) flies the planner's plans on a
+  MuJoCo model of the Gen3 and 2F-85, beside the exact MEBot chair from its
+  URDF and a seated body at 5th to 95th percentile sizes in three postures. A
+  plan fails if the arm or gripper touches the chair, the body or the floor
+  with more than 1 N. It is how the chair and person boxes were shown to
+  cover what they model: in its 2026-10-03 run on the Jetson, 45 cases passed
+  every gate, and the chair planner flew 7 of its 8 ordinary reaches touching
+  nothing (it refused the 8th).
+- **rammp-feeding's MuJoCo twin** runs feeding on a model of flatbot, with the
+  live wrist camera and SAM3, for checking and recording a run off the robot.
+
+### Arm actuation
+
+```mermaid
+flowchart LR
+  E["engine / teleop"] -->|"go_to_ee_pose(s), go_to_joint_config(s), go_to_preset"| N
+  E -->|"execute_joint_trajectory"| N
+  E -->|"open_stream + /setpoint/pose, twist, joint_*"| N
+  E -->|"/setpoint/gripper"| N
+  N["kinova-gen3-ros2<br/>kinova_gen3_node"] -->|"plan request"| P["planner"]
+  N --> D["kinova-gen3-driver<br/>RT thread, 1 kHz, CPU 11"]
+  D -->|"Kortex low-level servoing<br/>20 ms cyclic timeout"| A["Gen3 + 2F-85"]
+  N -->|"/joint_states, /ee_state, /gripper_state, /control_status"| E
+```
+
+The arm runs as two layers. **kinova-gen3-driver** is a C++ library that owns
+one real-time thread talking to the arm at 1 kHz over Kortex low-level
+servoing, with its controllers (position, velocity, joint impedance, torque)
+and a command watchdog. **kinova-gen3-ros2** is the ROS front end, in tiers:
+
+- **planned moves:** the `go_to_*` actions (plan with cuRobo, then run);
+- **trajectories:** `execute_joint_trajectory`;
+- **streaming:** `/open_stream` a controller, then publish setpoints on
+  `/setpoint/*` (what teleop uses); the stream stops if setpoints stop;
+- **gripper:** `/setpoint/gripper` (position, speed, force, each 0 to 1),
+  written into every 1 kHz frame;
+- **control:** `/acquire_control`, `/release_control`, `/control_status`, and
+  recovery services (`/clear_faults`, `/recover_joint_limits`).
+
+The arm node publishes `/joint_states` and `/ee_state` at about 50 Hz,
+`/gripper_state` at 20 Hz. Details: [Controlling the arm](/kinova-gen3-ros2)
+and [Robotiq 2F-85 gripper](/robotiq-2f-85).
+
+### Base actuation
+
+The MIB (an ESP32-P4 board) is the base's controller. It speaks DDS itself,
+over Ethernet on the Jetson's `eno1`, and drives the wheel boards at 20 Hz. The
+joystick goes straight to the MIB, so the user can always drive with no Jetson
+attached. An engine that needs the base (the fridge, for instance):
+
+1. asks for a drive mode on `/rammp/drive_command` (AUTONOMOUS or SHARED);
+2. checks `/rammp/mib/status` for whether the MIB granted it;
+3. publishes `/base/setpoint/twist` at 10 to 20 Hz; the base stops if they stop
+   for 300 ms.
+
+The modes, the state machine and the e-stop latch are in
+[Controlling the base](/controlling-the-base).
+
+## Dataflow reference
+
+| Data | Topic or interface | From | To | Rate |
+| --- | --- | --- | --- | --- |
+| Scene colour, depth | `/scene_camera/color/image_raw`, `/scene_camera/depth/image_rect_raw` | scene_camera | segmenter, odom3d, sam3, ui_bridge, engines | 15 Hz |
+| Wrist colour, depth | `/wrist_camera/...` | wrist_camera | sam3, engines | 10 Hz |
+| Raw detections | `/perception/object_detections_raw` | scene_segmenter | odom3d | every 3rd frame |
+| Tracked objects | `/perception/object_detections` | odom3d | orchestrator, engines | per frame |
+| 3D map | `/nvblox_node/mesh`, `/nvblox_node/static_map_slice` | mapper | ui_map_stream (to the UI) | 5 Hz |
+| Fisheye images | `/fisheye_*/image_raw/compressed` | fisheye_* | UI bridge's `camera_stream_node` (to the UI) | up to 10 Hz sent |
+| Prompted detection | `/perception/sam3/detect` (service) | sam3 | engines | on call |
+| Arm model | `/arm/robot_description` | arm_state_publisher | arm, planner, engines | latched |
+| Transforms | `/tf`, `/tf_static` | MIB, arm_state_publisher, static_tf | everyone | |
+| Arm state | `/joint_states`, `/ee_state`, `/gripper_state` | arm | engines, UI bridge | ~50 Hz, 20 Hz |
+| Arm commands | `go_to_*`, `execute_joint_trajectory`, `/setpoint/*` | engines, teleop | arm | per move / stream |
+| Paths | `/rammp_curobo/plan_to_*`, `blend` | arm, engines | planner | per move |
+| Base odometry | `/base/odom` | MIB | odom3d, engines | 50 Hz |
+| Base commands | `/rammp/drive_command`, `/base/setpoint/twist` | engines | MIB | 10–20 Hz |
+| E-stop | `/estop` | MIB, joystick | arm | 10 Hz |
+| User input | `/ui_bridge_node/request_user_input` (action) | orchestrator, engines | ui_bridge | per prompt |
+| Engine overlay | `/engine_overlay/image_raw` (`EngineOverlayImage`) | the running engine | ui_bridge | up to ~24 Hz |
+| Joystick | `/rammp/joystick/xy_twist` | HMI joystick | MIB; an engine with the base in SHARED | continuous |
+| Task dispatch | `/<engine>/activate`, `/<engine>/execute_action` | orchestrator | engines | per tap / action |
+| Task progress | `/rammp_orchestrator/progress` | orchestrator | monitoring | per update |
+
+Frames: `world -> odom -> base_link` (the MIB's odometry) `-> arm_mount` (fixed,
+per robot) `-> arm_base_link -> ... -> arm_end_effector_link -> arm_tool_frame`
+and `wrist_camera`. The scene camera hangs off `arm_mount`. The fixed transforms
+are per robot, in rammp-deployments' `config/robots/<robot>/transforms/`.
+
+## Safety and control
+
+- **The user starts every motion.** Engines move only inside an action the user
+  pressed, and only with `allow_execute: true` in the deployment.
+- **One run at a time.** The orchestrator locks resources and refuses a second
+  action. The UI bridge accepts one panel owner.
+- **Control tokens.** The orchestrator hands a per-run token to the UI, and to
+  the arm and base where the deployment declares them. Token enforcement on the
+  arm (`arbitration_mode`) and on the MIB is off by default on the prototype.
+- **E-stop.** The MIB owns the e-stop latch and publishes `/estop` with the
+  joystick. The arm holds while any source reports engaged.
+- **Watchdogs.** Arm streams stop when setpoints stop, the Kortex link drops
+  after 20 ms without a frame, and the base stops after 300 ms without a twist.
+- **Contact detection** in the arm driver is set to observe (log only) on
+  the nightly arm that flatbot's profiles run, not to stop the arm. The
+  release arm in the demo launch keeps the driver's default, enforce.
+- **The planner's world** keeps paths out of the chair, seat and person boxes.
+  The boxes are estimates, not measured on flatbot.
+
+## Deployment
+
+```mermaid
+flowchart LR
+  subgraph Build
+    Repo["module repo"] -->|"CI on push, tag"| GHCR["ghcr.io/rammp-org/..."]
+    Base["RAMMP-docker<br/>rammp-base, rammp-cuda"] --> Repo
+    Nightly["rammp-nightly<br/>arm + planner :nightly"] --> GHCR
+  end
+  subgraph Deploy["rammp-deployments/december_2026"]
+    Man["sheppy-manifest.yaml<br/>nodes and alternatives"]
+    Prof["profiles/*.yaml<br/>which alternative runs"]
+    Cfg["config/robots/robot<br/>transforms, planner world, DDS"]
+  end
+  subgraph Jetson
+    Sheppy["sheppy up profile"] --> C["sheppy-* containers<br/>host network, Cyclone DDS"]
+  end
+  GHCR --> Sheppy
+  Man --> Sheppy
+  Prof --> Sheppy
+  Cfg --> C
+```
+
+- **Images.** Every module is a Docker image built on `rammp-base` (ROS 2,
+  Cyclone, the shared interfaces) or `rammp-cuda` (plus CUDA and PyTorch),
+  published to GHCR by each repo's CI. The arm and planner are also built
+  together every night by rammp-nightly. See [Publishing a module](/publishing).
+- **The manifest.** `december_2026/sheppy-manifest.yaml` in
+  [rammp-deployments](https://github.com/rammp-org/rammp-deployments) lists
+  every node and its alternatives (a pinned image, a nightly image, a mock).
+  A profile picks one alternative per node: `flatbot` and `gen_1_5` for the
+  two robots, `*_empty_world` for planning without the chair model, `daily`
+  for everything including the engines, and `0_december_2026_demo_launch` for
+  the demo with everything but the engines pinned to releases.
+- **Running it.** `sheppy up <profile> --manifest december_2026/sheppy-manifest.yaml`
+  starts each node as a `sheppy-<node>` container with host networking, and
+  `sheppy status`, `logs`, `restart` and `down` manage them. sheppy does not
+  restart a crashed node by itself. See [sheppy](/sheppy) and
+  [Configuring a deployment](/configuring-a-deployment).
+- **Developing.** Your own node can run natively next to the containers on the
+  same DDS network. See [Development flow](/development).
+
+The network on the robot:
+
+| Interface | Address | Connects |
+| --- | --- | --- |
+| `enp3s0` | 192.168.1.11 | The arm (192.168.1.10), and through its Vision Puck the wrist camera (10.20.0.50) |
+| `eno1` | 192.168.4.200 | The sensor network: the MIB (192.168.4.1, also its DHCP server) and the scene camera |
+
+The arm driver's real-time thread is pinned to CPU 11, which the kernel keeps
+free of other work. Host setup: [Developer setup](/setup).
+
+## Built, and not yet
+
+| Area | Working in the prototype | Planned or partial |
+| --- | --- | --- |
+| Intent | Tap an object, pick an action, engine prompts with Stop/Retry/Continue | Voice input; readable button labels (they show the raw action id) |
+| Task guidance | Engine panels, tappable objects and image taps, the engine overlay; `fridge_hook`'s line-up guide drawn with `ramms_ui_tools` | The microwave and table line-up guides (open PRs #173, #175); an engine taking the chair's stick in SHARED (fridge shelf view, #153) |
+| Orchestration | Engine registration, one run at a time, tokens, timeouts, cleanup | Engine liveness (a crashed engine stays registered); engines delegating to each other (`request_intent`) in real tasks |
+| Perception | RF-DETR + odom3d stable 3D objects, SAM3 on demand | Who starts and stops SAM3 tracking for the UI |
+| Mapping | nvblox map from the scene camera and base odometry, drawn on the touchscreen | Engines and the planner using the map; selecting it in the demo profiles |
+| Fisheyes | Streamed to the touchscreen and projected around the chair for driving | Calibrated mounts; depth prediction so they feed the map and 3D perception |
+| Planning | cuRobo with the chair, seat and person boxes; the boxes checked offline in a MuJoCo contact sim | Measured chair geometry; a base and chair URDF; no physics check of a plan on the robot |
+| Base | Engines drive the base through the MIB | Pose setpoints and seat control from ROS |
+| Safety | E-stop latch, watchdogs, the planner's world | Token enforcement on the arm and MIB; contact detection that stops the arm |
