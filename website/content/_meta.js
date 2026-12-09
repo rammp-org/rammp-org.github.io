@@ -5,6 +5,7 @@ export default {
   'previous-generations': 'Previous generations',
   'gen-2-0': 'RAMMP Gen 2.0 (in development)',
   '-- software': { type: 'separator', title: 'Software stack' },
+  architecture: 'System architecture',
   software: 'Software versions & core repos',
   modules: 'Modules registry',
   '-- developing': { type: 'separator', title: 'Developing' },
