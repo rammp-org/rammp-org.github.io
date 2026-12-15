@@ -1,0 +1,103 @@
+---
+title: About RAMMP
+---
+
+# About RAMMP
+
+RAMMP, the Robotic Assistive Mobility and Manipulation Platform, builds a
+robotic power wheelchair with an arm, for people with mobility impairments:
+a chair that climbs curbs and crosses rough ground, and an arm that helps with
+eating, drinking and reaching things. The program is led by the
+[Human Engineering Research Laboratories (HERL)](https://www.herl.pitt.edu/)
+at the University of Pittsburgh and funded in part by ARPA-H. The program
+itself is described at [rammp.tech](https://rammp.tech/).
+
+## Mission
+
+To make advanced, reliable and affordable assistive robots far easier to
+build, by giving the tools that build them away: open-source software,
+hardware designs, firmware and simulation that anyone can use, study and
+extend.
+
+## Why open source
+
+- **Lower barriers.** Free tools let anyone, anywhere, build assistive
+  technology.
+- **Less duplication.** A shared solution is built once.
+- **Better quality.** Code that many people read and run is more secure and
+  more reliable.
+- **Research that can be checked.** Others can reproduce, validate and extend
+  the work.
+- **An ecosystem.** Compatible tools and hardware grow around open interfaces.
+
+## Where the software is headed
+
+Today the robot runs ROS 2 Humble on a Jetson, with its modules deployed as
+container images by [sheppy](/sheppy). The [RAMMS simulator](/ramms) speaks
+the robot's own RTPS (DDS) topics, so the same software runs against it.
+[Software versions & core repos](/software) lists exactly what runs.
+
+The longer-term direction is **ATOS**, the Assistive Technology Operating
+System: one middleware for assistive technology that runs from
+microcontrollers to Linux computers, phones and wearables, real-time where
+control needs it, with security and safety built in, composed of modules, and
+bridged to ROS 2 rather than replacing it. The interfaces and patterns on this
+site are where it starts.
+
+## Standards
+
+RAMMP is medical device software, and is developed with these standards in
+view:
+
+- **IEC 62304**, medical device software life cycle: requirements,
+  documentation, traceability, verification and validation.
+- **ISO 13485**, quality management, with a risk-based approach.
+- **ISO 14971**, risk management through production and after it.
+- **IEC 62366**, usability engineering.
+
+Regulatory documentation, such as the design history file and risk
+management, is kept by the partner organizations responsible for it, in
+controlled repositories outside these public ones.
+
+## Licensing
+
+- **Software:** MIT, unless a repository says otherwise.
+- **Documentation:** Creative Commons CC-BY-4.0.
+- **Models and other assets:** stated per asset, typically CC-BY-4.0 or CC0.
+
+## FAQ
+
+### Can I use RAMMP software in a commercial product?
+
+Yes. MIT permits commercial use, without royalties.
+
+### Does RAMMP replace ROS 2?
+
+No. The robot runs ROS 2 today, and ATOS is planned as a complement to it,
+bridged to ROS 2, for the platforms ROS 2 does not reach.
+
+### What does the simulator run on?
+
+Unreal Engine 5.8, with MuJoCo physics for the robots. It needs a GPU with
+hardware ray tracing and 8 GB or more of video memory, and 16 GB or more of
+system memory. See [the RAMMS simulator](/ramms).
+
+### What hardware does the robot software need?
+
+The chair runs on an NVIDIA Jetson; [RAMMP Gen 1.5](/platform) describes the
+current chair, its compute and its sensors. The firmware runs on ESP32-class
+microcontrollers.
+
+### How do I contribute?
+
+Every contribution is welcome, from partner organizations or not. Start with
+the [development flow](/development) and the
+[recommended git workflow](/git-workflow), pick an issue in the repository you
+want to work on, and ask in its GitHub Discussions or issues.
+
+## Acknowledgment
+
+RAMMP is funded in part by the Advanced Research Projects Agency for Health
+(ARPA-H). Any opinions, findings, conclusions or recommendations expressed in
+this material are those of the authors and do not necessarily reflect the
+views of ARPA-H.
