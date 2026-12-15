@@ -1,0 +1,86 @@
+---
+title: Partners
+---
+
+export const Logo = ({ id, name }) => (
+  <>
+    <img className="partner-logo partner-logo-light" src={`/logos/partners/${id}.png`} alt={name} width="470" height="188" />
+    <img className="partner-logo partner-logo-dark" src={`/logos/partners/white/${id}.png`} alt="" aria-hidden="true" width="470" height="188" />
+  </>
+)
+
+export const Partner = ({ id, name, href, group, children }) => (
+  <a className="partner-card" href={href}>
+    <Logo id={id} name={name} />
+    <strong>{name}</strong>
+    {group && <span className="partner-group">{group}</span>}
+    <span>{children}</span>
+  </a>
+)
+
+# Partners
+
+RAMMP is built by a consortium of universities and companies, led by the
+University of Pittsburgh.
+
+## Lead institution
+
+<div className="partner-grid partner-grid-lead">
+  <Partner id="pitt" name="University of Pittsburgh" href="https://www.pitt.edu">
+    The lead institution for RAMMP.
+  </Partner>
+  <Partner id="herl" name="Human Engineering Research Laboratories (HERL)" href="https://www.herl.pitt.edu">
+    Leads the program. Principal investigator: Rory Cooper, Ph.D.
+  </Partner>
+</div>
+
+## Consortium partners
+
+<div className="partner-grid">
+  <Partner id="atdev" name="ATDev" href="https://atdev.tech">
+    Assistive technology that lets people live independently, confidently and
+    without barriers.
+  </Partner>
+  <Partner id="cmu" name="Carnegie Mellon University" href="https://www.ri.cmu.edu/robotics-groups/robotic-caregiving-and-human-interaction-lab/" group="Robotic Caregiving and Human Interaction Lab">
+    Robotic systems for human-centered caregiving.
+  </Partner>
+  <Partner id="cornell" name="Cornell University" href="https://emprise.cs.cornell.edu/" group="EmPRISE Lab">
+    Embodied AI and robots for assistive and collaborative work.
+  </Partner>
+  <Partner id="northeastern" name="Northeastern University" href="https://robot.neu.edu/" group="RIVeR Lab">
+    Robotics and Intelligent Vehicles Research Laboratory: experiential
+    robotics.
+  </Partner>
+  <Partner id="purdue" name="Purdue University" href="https://engineering.purdue.edu/DuerstockIAS" group="Intelligent Assistive Systems Lab">
+    Assistive technology and intelligent systems for mobility and
+    independence.
+  </Partner>
+  <Partner id="kinova" name="Kinova" href="https://www.kinovarobotics.com">
+    Robotic arms and assistive robotics for people with disabilities. The
+    Gen3 arm on the chair.
+  </Partner>
+  <Partner id="luci" name="LUCI" href="https://luci.com">
+    Smart wheelchair technology: sensor-based safety and navigation for power
+    wheelchair users.
+  </Partner>
+  <Partner id="meta" name="Meta" href="https://about.meta.com">
+    Open research in AI and machine perception, including foundation models
+    and tools widely used in robotics.
+  </Partner>
+  <Partner id="nvidia" name="NVIDIA" href="https://www.nvidia.com">
+    Accelerated computing and robotics simulation to train, test and deploy
+    AI for embodied systems. The Jetson on the chair.
+  </Partner>
+  <Partner id="aws" name="Amazon Web Services" href="https://aws.amazon.com">
+    Cloud infrastructure for model training, data processing and deploying
+    connected assistive systems.
+  </Partner>
+</div>
+
+## Funding
+
+RAMMP is funded in part by the Advanced Research Projects Agency for Health
+(ARPA-H), part of the U.S. Department of Health and Human Services. Any
+opinions, findings, conclusions or recommendations expressed in this material
+are those of the authors and do not necessarily reflect the views of ARPA-H.
+More about the program: [About RAMMP](/about) and [rammp.tech](https://rammp.tech/).
