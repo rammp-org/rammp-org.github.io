@@ -1,6 +1,7 @@
 export default {
   index: 'Introduction',
   about: 'About RAMMP',
+  partners: 'Partners',
   '-- hardware': { type: 'separator', title: 'Hardware' },
   platform: 'Current chair: RAMMP Gen 1.5',
   'previous-generations': 'Previous generations',

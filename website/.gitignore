@@ -16,3 +16,5 @@ content/*/
 public/*/
 # Written by the chair's Jetson (rammp-deployments battery_publish.sh), not composed.
 !public/battery/
+# The partner logos (content/partners.mdx), the hub's own.
+!public/logos/
