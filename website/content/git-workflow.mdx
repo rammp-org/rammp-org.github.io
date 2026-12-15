@@ -166,6 +166,46 @@ bug returns with the next promotion.
 
 </Steps>
 
+## Issue labels
+
+Label issues so they can be sorted and picked up:
+
+| Kind | Labels |
+| --- | --- |
+| Type | `bug`, `feature`, `documentation`, `question` |
+| Priority | `critical`, `high`, `medium`, `low` |
+| Status | `triage`, `todo`, `in-progress`, `blocked`, `ready-for-review`, `done`, `cancelled` |
+| Component | the repo or subsystem: `ramms-sim`, `kinova-gen3-ros2`, ... |
+| Difficulty | `good-first-issue`, `intermediate`, `advanced` |
+
+## What a pull request needs
+
+- **Tests** for what it changes: unit tests for functions and classes,
+  integration tests where components meet.
+- **Documentation** updated with it: the README, the repo's docs, and examples.
+- **CI passing.** Repos build, test, lint and check formatting on every pull
+  request.
+
+## What every repo has
+
+- A **README**: what it is, a quick start, and links to the full docs.
+- A **LICENSE**: MIT unless the project says otherwise (see
+  [About RAMMP](/about#licensing)).
+- **CI** in `.github/workflows/`.
+- **Tests**, and **docs** for its API and design decisions, in the repo or
+  published on this site.
+
+## Security
+
+- **No secrets in code.** Use environment variables or a secret store.
+- **Every pull request is reviewed** by a maintainer before it merges.
+- **Workflows with secrets** do not run for outside contributors' pull
+  requests until a maintainer has reviewed them.
+- **Dependencies are scanned** for vulnerabilities.
+- **Signed commits** are recommended for core contributors.
+- **Report a vulnerability privately**, through the repository's GitHub
+  security advisories, not in an issue.
+
 ## FAQ
 
 ### Do I lose my history with Squash and Merge?
